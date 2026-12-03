@@ -1,0 +1,100 @@
+# Stabecoin — Roadmap de Aprendizagem e Implementação
+
+## Visão Geral e Stack
+
+**Objetivo do projeto:** Backend financeiro de stablecoin com consistência estrita, ledger imutável (partidas dobradas), idempotência total e processamento assíncrono de alta fiabilidade.
+
+**Papel de cada tecnologia:**
+
+| Tecnologia | Papel na Stack |
+|------------|----------------|
+| **NestJS** | Framework aplicacional principal — módulos, controllers, services, pipes de validação, injeção de dependência, pipes HTTP. Usa `@nestjs/drizzle` para integração com Drizzle ORM. |
+| **Drizzle ORM** | ORM headless-typesafe para PostgreSQL. Migrações versionadas via `drizzle-kit`. Schema definition em TypeScript sem migrations SQL manuais (embora SQLs existam como referência). |
+| **PostgreSQL** | Banco de dados relacional principal. Dados de contas, users, ledger/journal e idempotency keys. Consistência transacional garantida por ACID. |
+| **Nginx** | Proxy reverso que expõe a aplicação ao exterior pela porta `80` no host, encaminhando tráfego para o container NestJS na porta `3030`. Headers de segurança (`X-Real-IP`, `X-Forwarded-For`, `X-Forwarded-Proto`). |
+| **Docker** | Containerização completa — `docker-compose.yml` orquestra PostgreSQL, NestJS e Nginx. Todos os serviços com reinicialização `unless-stopped` e healthchecks. |
+| **BullMQ** | Fila de mensageria baseada em Redis para processamento assíncrono (mint, burn, reconciliation, webhooks/notifications). Retries com backoff exponencial, jobId determinístico e padrão Outbox. |
+
+---
+
+## Fase 1 — Ambiente e Rede Isolada (Concluída)
+
+- [x] `docker-compose.yml` com serviços: PostgreSQL, NestJS (porta interna `3030`) e Nginx como proxy reverso
+- [x] Nginx configurado como proxy reverso expondo apenas a porta `8080` no host → porta `80` no container
+- [x] Variáveis de ambiente no `.env.example` (POSTGRES_USER, POSTGRES_PASSWORD, POSTGRES_DB, NGINX_PORT, DATABASE_URL)
+- [x] Dockerfile para build da aplicação NestJS
+- [x] `nginx.conf` com headers de proxy (`X-Real-IP`, `X-Forwarded-For`, `X-Forwarded-Proto`)
+- [x] Services com `restart: unless-stopped` e healthchecks
+
+---
+
+## Fase 2 — Fundamentos NestJS + Drizzle e CRUD de Usuários (Concluído)
+
+- [x] `@nestjs/drizzle` configurado no `AppModule` via `DrizzleModule.forRoot()`
+- [x] `drizzle-kit` instalado e migrations geradas no diretório `drizzle/`
+- [x] Migrations aplicadas no PostgreSQL (users e accounts schemas)
+- [x] Schema `users` no Drizzle com `id`, `name`, `email` (unique), `createdAt`
+- [x] Schema `accounts` no Drizzle com `numeric(36,8)`, FK para `users` (`onDelete: 'restrict'`), `currency`, `status`, `balance`
+- [x] `UsersModule` criado e importado no `AppModule`
+- [x] `UsersController` com endpoints: `POST /users`, `GET /users`, `GET /users/:id`, `PATCH /users/:id`, `DELETE /users/:id`
+- [x] `UsersService` com `findAll`, `findOne`, `create`, `update`, `remove`
+
+---
+
+## Fase 3 — Contas e Validações (Em Andamento)
+
+- [x] `accounts.schema.ts` com chave estrangeira para `users` e `numeric(36, 8)` — **já criado**
+- [x] Migration de `accounts` com FK para `users` — **já criada**
+- [x] `AccountsModule` criado e importado no `AppModule` — **já criado**
+- [x] `AccountsController` básico com endpoints: `POST /accounts`, `GET /accounts`, `GET /accounts/:id`, `GET /accounts/:id/balance` — **já implementado**
+- [x] `AccountsService` básico com `create`, `findOne`, `getBalance`, `findByUserId` — **já implementado**
+- [ ] Validação robusta de DTOs (usando Valibot ou Zod nos bodies dos controllers)
+- [ ] Tratamento de erro de duplicidade/ `ConflictException` para violações de unique key no PostgreSQL
+- [ ] Cobertura de testes unitários para `AccountsController` e `AccountsService`
+
+---
+
+## Fase 4 — Transações Atômicas e Concorrência
+
+- [ ] `db.transaction(...)` do Drizzle para agrupar operações críticas de crédito/débito
+- [ ] `SELECT ... FOR UPDATE` nas linhas de `accounts` para impedir *race conditions* e saldos negativos
+- [ ] Bloqueio de saldo negativo em crédito, débito e transferências — regra de negócio aplicada no service
+- [ ] Cobertura de testes para cenários de concorrência (múltiplas requisições simultâneas)
+
+---
+
+## Fase 5 — Ledger Imutável (Partidas Dobradas)
+
+- [ ] Tabela `journal_entries`: `id`, `description`, `type` (credit/debit/transfer), `created_at`
+- [ ] Tabela `ledger_postings`: `id`, `account_id` (FK), `journal_entry_id` (FK), `amount` (numeric), `type` (debit/credit), `created_at`
+- [ ] Trilha de auditoria completa: toda alteração de saldo deve gerar um registro nas duas tabelas (`journal_entries` + `ledger_postings`)
+- [ ] Separação de saldo disponível vs. bloqueado (`hold`/`escrow`): adicionar campo/ tabela para registrar valores reservados
+
+---
+
+## Fase 6 — Idempotência e Fluxos de Mint/Burn
+
+- [ ] Tabela `idempotency_keys`: `key` (unique), `result`, `created_at`, `expires_at`
+- [ ] Controle de reservas/lastro: garantir que cada token STBC emitido tem lastro real no PostgreSQL
+- [ ] Regras de `mint`: validar lastro, registrar no ledger, atualizar saldo da conta
+- [ ] Regras de `burn`: verificar idempotência, deduzir do saldo, liberar lastro, registrar no ledger
+
+---
+
+## Fase 7 — Filas Assíncronas com BullMQ
+
+- [ ] **Redis** adicionado ao `docker-compose.yml` como serviço dependente do NestJS
+- [ ] Filas separadas criadas:
+  - `mint-settlement` — processamento de novos mintes
+  - `burn-payout` — processamento de queimas
+  - `reconciliation` — conciliação diária entre ledger e saldos
+  - `webhooks-notifications` — envio de webhooks e notificações ao usuário
+- [ ] Retries com backoff exponencial na BullMQ
+- [ ] `jobId` determinístico (hash dos parâmetros da requisição) para evitar duplicação de processamento
+- [ ] Padrão **Outbox**: tabela de eventos a serem publicados após a confirmação da transação bancária
+
+---
+
+**Documento gerado em:** 2026-12-03
+
+Este roadmap reflete fielmente o estado atual dos arquivos encontrados no repositório, marcando como concluído (`[x]`) tudo que já existe implementado e documentando as fases futuras de aprendizagem e implementação gradual.
