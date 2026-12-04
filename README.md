@@ -168,6 +168,9 @@ Todos os endpoints são acessados pela porta única do Nginx: **`http://localhos
 | `GET` | `/accounts` | Lista contas por userId (query param) | `curl -X GET "http://localhost:8080/accounts?userId=1"` |
 | `GET` | `/accounts/:id` | Busca conta por ID | `curl -X GET http://localhost:8080/accounts/1` |
 | `GET` | `/accounts/:id/balance` | Retorna saldo e status da conta | `curl -X GET http://localhost:8080/accounts/1/balance` |
+| `POST` | `/accounts/:id/credit` | Credita valor com transação atômica | `curl -X POST http://localhost:8080/accounts/1/credit -H "Content-Type: application/json" -d '{"amount":"10.00000000"}'` |
+| `POST` | `/accounts/:id/debit` | Debita valor com bloqueio de saldo negativo | `curl -X POST http://localhost:8080/accounts/1/debit -H "Content-Type: application/json" -d '{"amount":"5.00000000"}'` |
+| `POST` | `/accounts/:id/transfer` | Transfere entre contas com lock ordenado | `curl -X POST http://localhost:8080/accounts/1/transfer -H "Content-Type: application/json" -d '{"targetAccountId":"2","amount":"3.00000000"}'` |
 
 ---
 
@@ -180,7 +183,7 @@ O progresso do projeto segue as fases definidas em `ROADMAP.md`:
 | **Fase 1** — Ambiente e Rede Isolada | ✅ Concluída | — |
 | **Fase 2** — Fundamentos NestJS + Drizzle e CRUD de Usuários | ✅ Concluída | — |
 | **Fase 3** — Contas e Validações | 🟄 Em Andamento | Validação robusta de DTOs (Zod/Valibot), tratamento de erros de duplicidade/ConflictException, cobertura de testes unitários |
-| **Fase 4** — Transações Atômicas e Concorrência | 🟥 Por iniciar | `db.transaction(...)` do Drizzle, `SELECT ... FOR UPDATE`, proteção contra saldos negativos, testes de concorrência |
+| **Fase 4** — Transações Atômicas e Concorrência | ✅ Concluída | `db.transaction(...)`, `SELECT ... FOR UPDATE` com lock ordenado, bloqueio de saldo negativo e testes de concorrência com PostgreSQL isolado na porta `5433` |
 | **Fase 5** — Ledger Imutável (Partidas Dobradas) | 🟥 Por iniciar | Tabela `journal_entries`, tabela `ledger_postings`, trilha de auditoria, separação de saldo disponível vs. bloqueado |
 | **Fase 6** — Idempotência e Fluxos de Mint/Burn | 🟥 Por iniciar | Tabela `idempotency_keys`, regras de mint/burn, garantia de lastro token |
 | **Fase 7** — Filas Assíncronas com BullMQ | 🟥 Por iniciar | Redis no docker-compose, filas `mint-settlement`, `burn-payout`, `reconciliation`, `webhooks-notifications`, retries com backoff exponencial, padrão Outbox |
