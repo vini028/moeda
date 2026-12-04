@@ -58,14 +58,22 @@
 
 ---
 
-## Fase 4 — Transações Atômicas e Concorrência
+## Fase 4 — Transações Atômicas e Concorrência (Concluída)
 
-> **Ressalva de escopo:** `AccountsRepository` já contém esboços não utilizados por nenhum service — `transaction()`, `findByIdForUpdate()` (`SELECT ... FOR UPDATE`) e `updateBalance()` —, e os doubles E2E replicam esses métodos. Não há uso em `AccountsService`, regra de saldo negativo nem testes de concorrência; por isso **nada desta fase é considerado concluído**.
+- [x] `db.transaction(...)` do Drizzle para agrupar operações críticas de crédito/débito
+- [x] `SELECT ... FOR UPDATE` nas linhas de `accounts` para impedir *race conditions* e saldos negativos
+- [x] Bloqueio de saldo negativo em crédito, débito e transferências — regra de negócio aplicada no service
+- [x] Cobertura de testes para cenários de concorrência (múltiplas requisições simultâneas)
 
-- [ ] `db.transaction(...)` do Drizzle para agrupar operações críticas de crédito/débito
-- [ ] `SELECT ... FOR UPDATE` nas linhas de `accounts` para impedir *race conditions* e saldos negativos
-- [ ] Bloqueio de saldo negativo em crédito, débito e transferências — regra de negócio aplicada no service
-- [ ] Cobertura de testes para cenários de concorrência (múltiplas requisições simultâneas)
+**Entregas da Fase 4:**
+
+- DTOs Zod para crédito, débito e transferência (`balance-operation.dto.ts` e `transfer-account.dto.ts`), com validação de decimal positivo (até 28 dígitos inteiros e 8 casas), UUID da conta de destino e descrição opcional.
+- Aritmética decimal exata compatível com `numeric(36,8)`: `decimal-amount.util.ts` converte valores para `BigInt` escalonado (8 casas), evitando imprecisão de ponto flutuante em saldos e transferências.
+- `AccountsService.credit`, `debit` e `transfer` executados dentro de `db.transaction(...)`, lendo as contas com `SELECT ... FOR UPDATE` via `findByIdForUpdate()` e gravando o novo saldo com `updateBalance()` na mesma transação.
+- Transferências bloqueiam as duas contas em **ordem determinística de UUID** (`sort()`), reduzindo o risco de deadlock em operações cruzadas (A → B e B → A).
+- Bloqueio de saldo negativo em todas as operações: crédito/débito rejeitam valores não positivos, débito e transferência rejeitam saldo insuficiente, contas inativas e moedas incompatíveis; ownership é verificado na conta de origem.
+- Endpoints autenticados `POST /accounts/:id/credit`, `POST /accounts/:id/debit` e `POST /accounts/:id/transfer`.
+- Testes unitários de crédito/débito/transferência e concorrência (`accounts.service.concurrency.spec.ts`), incluindo débitos simultâneos e transferências cruzadas; testes E2E de concorrência contra PostgreSQL real (`test/accounts-concurrency.e2e-spec.ts`), com `E2E_USE_REAL_DB=true` e PostgreSQL isolado na porta `5433`.
 
 ---
 
