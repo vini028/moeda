@@ -2,7 +2,7 @@
   "type": "diff",
   "version": "10",
   "dialect": "postgres",
-  "id": "f3574939-108f-430b-be80-890c6362bc65",
+  "id": "4fdf3276-88e6-4b85-b22b-9f72fd376ff9",
   "prevIds": [
     "6bca5e89-b869-4c8f-b40b-3d1b53ba495a"
   ],
@@ -24,6 +24,48 @@
       ],
       "reads": [
         "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "accounts",
+        "accounts_user_currency_unique"
+      ],
+      "writes": [
+        "s|idx|public.accounts_user_currency_unique",
+        "n|idx|public.accounts_user_currency_unique",
+        "e|idx|public.accounts_user_currency_unique",
+        "n|rel|public.accounts_user_currency_unique"
+      ],
+      "reads": [
+        "n|tbl|public.accounts",
+        "n|sch|public",
+        "n|col|public.accounts.user_id",
+        "n|col|public.accounts.currency"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "accounts",
+        "accounts_internal_currency_unique"
+      ],
+      "writes": [
+        "s|idx|public.accounts_internal_currency_unique",
+        "n|idx|public.accounts_internal_currency_unique",
+        "e|idx|public.accounts_internal_currency_unique",
+        "n|rel|public.accounts_internal_currency_unique"
+      ],
+      "reads": [
+        "n|tbl|public.accounts",
+        "n|sch|public",
+        "n|col|public.accounts.type",
+        "n|col|public.accounts.currency"
       ]
     },
     {
@@ -84,9 +126,25 @@
         "name": "user_id",
         "type": "uuid",
         "typeSchema": null,
-        "notNull": true,
+        "notNull": false,
         "dimensions": 0,
         "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "accounts",
+        "name": "type",
+        "type": "varchar(16)",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'USER'",
         "generated": null,
         "identity": null,
         "entityType": "columns"
@@ -114,6 +172,22 @@
         "schema": "public",
         "table": "accounts",
         "name": "balance",
+        "type": "numeric(36,8)",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'0'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "accounts",
+        "name": "locked_balance",
         "type": "numeric(36,8)",
         "typeSchema": null,
         "notNull": true,
@@ -177,6 +251,66 @@
       "row": {
         "schema": "public",
         "table": "accounts",
+        "name": "accounts_user_currency_unique",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "user_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "currency",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": true,
+        "where": "\"type\" = 'USER'",
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "accounts",
+        "name": "accounts_internal_currency_unique",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "type",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "currency",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": true,
+        "where": "\"type\" <> 'USER'",
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "accounts",
         "name": "accounts_user_id_users_id_fkey",
         "nameExplicit": false,
         "columns": [
@@ -203,6 +337,26 @@
         ],
         "nameExplicit": false,
         "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "accounts",
+        "name": "accounts_type_check",
+        "value": "\"type\" in ('USER', 'SYSTEM', 'ESCROW')",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "accounts",
+        "name": "accounts_owner_check",
+        "value": "(\"type\" = 'USER' AND \"user_id\" is not null) or (\"type\" <> 'USER' AND \"user_id\" is null)",
+        "entityType": "checks"
       }
     }
   ]

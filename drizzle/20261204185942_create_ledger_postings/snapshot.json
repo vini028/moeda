@@ -1,0 +1,256 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "16b4f7c2-a3c9-41f0-b2b0-2a7bb94acc70",
+  "prevIds": [
+    "cb479dec-cda8-4eb7-a36c-22b3451995ec"
+  ],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "ledger_postings"
+      ],
+      "writes": [
+        "s|tbl|public.ledger_postings",
+        "n|tbl|public.ledger_postings",
+        "e|tbl|public.ledger_postings",
+        "n|rel|public.ledger_postings",
+        "n|type|public.ledger_postings",
+        "n|rel|public.ledger_postings_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "ledger_postings"
+      ],
+      "writes": [
+        "s|fk|public.ledger_postings.ledger_postings_account_id_accounts_id_fkey",
+        "n|fk|public.ledger_postings.ledger_postings_account_id_accounts_id_fkey",
+        "e|fk|public.ledger_postings.ledger_postings_account_id_accounts_id_fkey",
+        "n|con|public.ledger_postings.ledger_postings_account_id_accounts_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.ledger_postings",
+        "n|sch|public",
+        "n|tbl|public.accounts",
+        "n|sch|public",
+        "n|col|public.ledger_postings.account_id",
+        "n|col|public.accounts.id",
+        "e|uniqueness|public.accounts.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "ledger_postings"
+      ],
+      "writes": [
+        "s|fk|public.ledger_postings.ledger_postings_journal_entry_id_journal_entries_id_fkey",
+        "n|fk|public.ledger_postings.ledger_postings_journal_entry_id_journal_entries_id_fkey",
+        "e|fk|public.ledger_postings.ledger_postings_journal_entry_id_journal_entries_id_fkey",
+        "n|con|public.ledger_postings.ledger_postings_journal_entry_id_journal_entries_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.ledger_postings",
+        "n|sch|public",
+        "n|tbl|public.journal_entries",
+        "n|sch|public",
+        "n|col|public.ledger_postings.journal_entry_id",
+        "n|col|public.journal_entries.id",
+        "e|uniqueness|public.journal_entries.id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "ledger_postings",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "ledger_postings",
+        "name": "id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "gen_random_uuid()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "ledger_postings",
+        "name": "account_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "ledger_postings",
+        "name": "journal_entry_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "ledger_postings",
+        "name": "amount",
+        "type": "numeric(36,8)",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "ledger_postings",
+        "name": "type",
+        "type": "varchar(10)",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "ledger_postings",
+        "name": "created_at",
+        "type": "timestamp",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "ledger_postings",
+        "name": "ledger_postings_account_id_accounts_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "account_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "accounts",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "RESTRICT",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "ledger_postings",
+        "name": "ledger_postings_journal_entry_id_journal_entries_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "journal_entry_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "journal_entries",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "RESTRICT",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "ledger_postings",
+        "name": "ledger_postings_pkey",
+        "columns": [
+          "id"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "ledger_postings",
+        "name": "ledger_postings_type_check",
+        "value": "\"type\" in ('debit', 'credit')",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "ledger_postings",
+        "name": "ledger_postings_amount_positive_check",
+        "value": "\"amount\" > 0",
+        "entityType": "checks"
+      }
+    }
+  ]
+}
