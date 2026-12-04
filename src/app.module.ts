@@ -5,6 +5,7 @@ import { DrizzleModule } from '@nestjs/drizzle';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { UsersModule } from './users/users.module';
 import { AccountsModule } from './accounts/accounts.module';
+import { AuthModule } from './auth/auth.module';
 
 @Module({
   imports: [
@@ -12,6 +13,7 @@ import { AccountsModule } from './accounts/accounts.module';
       drizzle,
       connection: process.env.DATABASE_URL!,
     }),
+    AuthModule,
     UsersModule,
     AccountsModule,
   ],

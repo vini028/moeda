@@ -1,65 +1,84 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
-import { InjectDrizzle } from '@nestjs/drizzle';
-import { eq } from 'drizzle-orm';
-import { NodePgDatabase } from 'drizzle-orm/node-postgres';
-import { users } from '../db/schema/users.schema';
+import {
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import * as bcrypt from 'bcrypt';
+import {
+  UpdateUserRecordInput,
+  UsersRepository,
+} from './repository/users.repository';
+import { CreateUserDto } from './dto/create-user.dto';
+import { UpdateUserDto } from './dto/update-user.dto';
 
 @Injectable()
 export class UsersService {
-  constructor(
-    @InjectDrizzle() private readonly db: NodePgDatabase,
-  ) {}
+  constructor(private readonly usersRepository: UsersRepository) {}
 
   findAll() {
-    return this.db.select().from(users);
+    return this.usersRepository.findAll();
   }
 
-  async findOne(id: number) {
-    const [user] = await this.db
-      .select()
-      .from(users)
-      .where(eq(users.id, id));
-
+  async findOne(id: string) {
+    const user = await this.usersRepository.findById(id);
     if (!user) {
       throw new NotFoundException(`Usuário ${id} não encontrado`);
     }
-
     return user;
   }
 
-  async create(data: { name: string; email: string }) {
-    const [created] = await this.db
-      .insert(users)
-      .values(data)
-      .returning();
+  async create(data: CreateUserDto) {
+    const passwordHash = await bcrypt.hash(data.password, 10);
 
-    return created;
+    try {
+      return await this.usersRepository.create({
+        name: data.name,
+        email: data.email,
+        passwordHash,
+      });
+    } catch (err: unknown) {
+      this.handlePgConflict(err);
+      throw err;
+    }
   }
 
-  async update(id: number, data: { name?: string; email?: string }) {
-    const [updated] = await this.db
-      .update(users)
-      .set(data)
-      .where(eq(users.id, id))
-      .returning();
+  async update(id: string, data: UpdateUserDto) {
+    const payload: UpdateUserRecordInput = {};
 
-    if (!updated) {
-      throw new NotFoundException(`Usuário ${id} não encontrado`);
+    if (data.name !== undefined) {
+      payload.name = data.name;
+    }
+    if (data.email !== undefined) {
+      payload.email = data.email;
+    }
+    if (data.password !== undefined) {
+      payload.passwordHash = await bcrypt.hash(data.password, 10);
     }
 
-    return updated;
+    try {
+      const updated = await this.usersRepository.update(id, payload);
+      if (!updated) {
+        throw new NotFoundException(`Usuário ${id} não encontrado`);
+      }
+      return updated;
+    } catch (err: unknown) {
+      this.handlePgConflict(err);
+      throw err;
+    }
   }
 
-  async remove(id: number) {
-    const [deleted] = await this.db
-      .delete(users)
-      .where(eq(users.id, id))
-      .returning();
-
+  async remove(id: string) {
+    const deleted = await this.usersRepository.remove(id);
     if (!deleted) {
       throw new NotFoundException(`Usuário ${id} não encontrado`);
     }
-
     return { deleted: true, id: deleted.id };
+  }
+
+  private handlePgConflict(err: unknown): void {
+    const pgErr = err as { code?: string; cause?: { code?: string } };
+    if (pgErr?.code === '23505' || pgErr?.cause?.code === '23505') {
+      throw new ConflictException('E-mail já cadastrado');
+    }
   }
 }

@@ -1,3 +1,4 @@
+// src/users/users.controller.ts
 import {
   Body,
   Controller,
@@ -6,11 +7,14 @@ import {
   HttpCode,
   HttpStatus,
   Param,
-  ParseIntPipe,
+  ParseUUIDPipe,
   Patch,
   Post,
 } from '@nestjs/common';
 import { UsersService } from './users.service';
+import { ZodValidationPipe } from '../common/pipes/zod-validation.pipe';
+import * as createUserDto from './dto/create-user.dto';
+import * as updateUserDto from './dto/update-user.dto';
 
 @Controller('users')
 export class UsersController {
@@ -18,7 +22,7 @@ export class UsersController {
 
   @Post()
   @HttpCode(HttpStatus.CREATED)
-  create(@Body() body: { name: string; email: string }) {
+  create(@Body(new ZodValidationPipe(createUserDto.createUserSchema)) body: createUserDto.CreateUserDto) {
     return this.usersService.create(body);
   }
 
@@ -28,20 +32,20 @@ export class UsersController {
   }
 
   @Get(':id')
-  findOne(@Param('id', ParseIntPipe) id: number) {
+  findOne(@Param('id', ParseUUIDPipe) id: string) {
     return this.usersService.findOne(id);
   }
 
   @Patch(':id')
   update(
-    @Param('id', ParseIntPipe) id: number,
-    @Body() body: { name?: string; email?: string },
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body(new ZodValidationPipe(updateUserDto.updateUserSchema)) body: updateUserDto.UpdateUserDto,
   ) {
     return this.usersService.update(id, body);
   }
 
   @Delete(':id')
-  remove(@Param('id', ParseIntPipe) id: number) {
+  remove(@Param('id', ParseUUIDPipe) id: string) {
     return this.usersService.remove(id);
   }
 }
