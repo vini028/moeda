@@ -11,7 +11,7 @@
 | **NestJS** | Framework aplicacional principal — módulos, controllers, services, pipes de validação, injeção de dependência, pipes HTTP. Usa `@nestjs/drizzle` para integração com Drizzle ORM. |
 | **Drizzle ORM** | ORM headless-typesafe para PostgreSQL. Migrações versionadas via `drizzle-kit`. Schema definition em TypeScript sem migrations SQL manuais (embora SQLs existam como referência). |
 | **PostgreSQL** | Banco de dados relacional principal. Dados de contas, users, ledger/journal e idempotency keys. Consistência transacional garantida por ACID. |
-| **Nginx** | Proxy reverso que expõe a aplicação ao exterior pela porta `80` no host, encaminhando tráfego para o container NestJS na porta `3030`. Headers de segurança (`X-Real-IP`, `X-Forwarded-For`, `X-Forwarded-Proto`). |
+| **Nginx** | Proxy reverso que expõe a aplicação ao exterior pela porta `8080` no host (→ porta `80` no container), encaminhando tráfego para o container NestJS na porta `3030`. Headers de segurança (`X-Real-IP`, `X-Forwarded-For`, `X-Forwarded-Proto`). |
 | **Docker** | Containerização completa — `docker-compose.yml` orquestra PostgreSQL, NestJS e Nginx. Todos os serviços com reinicialização `unless-stopped` e healthchecks. |
 | **BullMQ** | Fila de mensageria baseada em Redis para processamento assíncrono (mint, burn, reconciliation, webhooks/notifications). Retries com backoff exponencial, jobId determinístico e padrão Outbox. |
 
@@ -21,40 +21,46 @@
 
 - [x] `docker-compose.yml` com serviços: PostgreSQL, NestJS (porta interna `3030`) e Nginx como proxy reverso
 - [x] Nginx configurado como proxy reverso expondo apenas a porta `8080` no host → porta `80` no container
-- [x] Variáveis de ambiente no `.env.example` (POSTGRES_USER, POSTGRES_PASSWORD, POSTGRES_DB, NGINX_PORT, DATABASE_URL)
+- [x] Variáveis de ambiente no `.env.example` (POSTGRES_USER, POSTGRES_PASSWORD, POSTGRES_DB, POSTGRES_PORT, NGINX_PORT, JWT_SECRET, DATABASE_URL)
 - [x] Dockerfile para build da aplicação NestJS
 - [x] `nginx.conf` com headers de proxy (`X-Real-IP`, `X-Forwarded-For`, `X-Forwarded-Proto`)
 - [x] Services com `restart: unless-stopped` e healthchecks
 
 ---
 
-## Fase 2 — Fundamentos NestJS + Drizzle e CRUD de Usuários (Concluído)
+## Fase 2 — Fundamentos NestJS + Drizzle e CRUD de Usuários (Concluída)
 
 - [x] `@nestjs/drizzle` configurado no `AppModule` via `DrizzleModule.forRoot()`
-- [x] `drizzle-kit` instalado e migrations geradas no diretório `drizzle/`
-- [x] Migrations aplicadas no PostgreSQL (users e accounts schemas)
-- [x] Schema `users` no Drizzle com `id`, `name`, `email` (unique), `createdAt`
-- [x] Schema `accounts` no Drizzle com `numeric(36,8)`, FK para `users` (`onDelete: 'restrict'`), `currency`, `status`, `balance`
-- [x] `UsersModule` criado e importado no `AppModule`
-- [x] `UsersController` com endpoints: `POST /users`, `GET /users`, `GET /users/:id`, `PATCH /users/:id`, `DELETE /users/:id`
-- [x] `UsersService` com `findAll`, `findOne`, `create`, `update`, `remove`
+- [x] `drizzle-kit` instalado e migrations geradas no diretório `drizzle/` (formato atual: uma pasta por migration com `migration.sql` + `snapshot.json`)
+- [x] Migrations de `users` e `accounts` geradas com IDs `uuid` (`gen_random_uuid()`) e aplicadas no boot da aplicação por `migrate()` em `src/main.ts`
+- [x] Schema `users` no Drizzle com `id` (`uuid`, PK), `name` (`varchar(255)`), `email` (`varchar(255)`, unique), `passwordHash` (`password_hash`), `createdAt`
+- [x] Schema `accounts` no Drizzle com `id` (`uuid`, PK), `userId` (`uuid`, FK para `users` com `onDelete: 'restrict'`), `numeric(36,8)`, `currency`, `status`, `balance`, `createdAt`, `updatedAt`
+- [x] `UsersModule` criado e importado no `AppModule`, com `UsersRepository` injetável e exportado
+- [x] `UsersRepository` centraliza o acesso ao banco e expõe apenas `publicUserColumns` (sem `passwordHash`) em `findAll`, `findById`, `create` e `update`; `findByEmailWithHash` é usado somente no login
+- [x] `UsersController` com endpoints: `POST /users`, `GET /users`, `GET /users/:id`, `PATCH /users/:id`, `DELETE /users/:id`, com `ParseUUIDPipe` nos `:id` e validação Zod dos bodies
+- [x] `UsersService` com `findAll`, `findOne`, `create`, `update`, `remove` (hash de senha com `bcrypt`, `NotFound` e mapeamento de `23505` para `ConflictException`)
+- [x] **Autenticação de usuários com hash de senha (`bcrypt`)**, cadastro/login e emissão/validação de JWT (`AuthModule` / `AuthService` / `AuthController` / `JwtAuthGuard`), garantindo que `passwordHash` não seja exposto nas respostas (via `publicUserColumns` no repository)
 
 ---
 
-## Fase 3 — Contas e Validações (Em Andamento)
+## Fase 3 — Contas, Validações e Autenticação de Rotas via Guard (Concluída)
 
-- [x] `accounts.schema.ts` com chave estrangeira para `users` e `numeric(36, 8)` — **já criado**
-- [x] Migration de `accounts` com FK para `users` — **já criada**
-- [x] `AccountsModule` criado e importado no `AppModule` — **já criado**
-- [x] `AccountsController` básico com endpoints: `POST /accounts`, `GET /accounts`, `GET /accounts/:id`, `GET /accounts/:id/balance` — **já implementado**
-- [x] `AccountsService` básico com `create`, `findOne`, `getBalance`, `findByUserId` — **já implementado**
-- [ ] Validação robusta de DTOs (usando Valibot ou Zod nos bodies dos controllers)
-- [ ] Tratamento de erro de duplicidade/ `ConflictException` para violações de unique key no PostgreSQL
-- [ ] Cobertura de testes unitários para `AccountsController` e `AccountsService`
+- [x] `accounts.schema.ts` com chave estrangeira para `users` (`uuid`, `onDelete: 'restrict'`) e `numeric(36, 8)`
+- [x] Migration de `accounts` com FK para `users` (UUIDs)
+- [x] `AccountsModule` criado e importado no `AppModule`, com `AccountsRepository` injetável e exportado
+- [x] `AccountsController` com endpoints: `POST /accounts`, `GET /accounts`, `GET /accounts/:id`, `GET /accounts/:id/balance`, todos protegidos por `JwtAuthGuard`
+- [x] `AccountsService` com `create`, `findMine`, `findOneForUser` e `getBalanceForUser`; a identidade vem de `req.user.id` (nunca do body) e a listagem é escopada ao usuário autenticado
+- [x] **Validação de DTOs com Zod** (`ZodValidationPipe` nos controllers de `auth`, `users` e `accounts`), tratamento de duplicidade (`ConflictException` para violação `23505`), `ParseUUIDPipe` nos parâmetros de rota
+- [x] **Verificação de *ownership* da conta** (`ForbiddenException` quando `account.userId !== currentUserId`), com `404` para conta inexistente
+- [x] Testes automatizados passando: `npm run build`, `npm test` (6 suítes / 40 testes unitários) e `npm run test:e2e` (4 suítes / 51 testes E2E)
+- [x] Suíte E2E determinística sem PostgreSQL por padrão: sobe o `AppModule` real (controllers, pipes, guard, JWT e services) e substitui apenas `UsersRepository`/`AccountsRepository` por doubles em memória; `E2E_USE_REAL_DB=true` permite rodar contra um PostgreSQL real
+- [ ] **Ressalva:** as rotas de `/users` continuam públicas (incluindo `GET /users` e alteração/exclusão por qualquer `:id`). O guard foi aplicado apenas em `/accounts`; restringir `/users` ao próprio usuário autenticado (ou a um papel administrativo) fica pendente
 
 ---
 
 ## Fase 4 — Transações Atômicas e Concorrência
+
+> **Ressalva de escopo:** `AccountsRepository` já contém esboços não utilizados por nenhum service — `transaction()`, `findByIdForUpdate()` (`SELECT ... FOR UPDATE`) e `updateBalance()` —, e os doubles E2E replicam esses métodos. Não há uso em `AccountsService`, regra de saldo negativo nem testes de concorrência; por isso **nada desta fase é considerado concluído**.
 
 - [ ] `db.transaction(...)` do Drizzle para agrupar operações críticas de crédito/débito
 - [ ] `SELECT ... FOR UPDATE` nas linhas de `accounts` para impedir *race conditions* e saldos negativos
@@ -96,5 +102,6 @@
 ---
 
 **Documento gerado em:** 2026-12-03
+**Última atualização:** 2026-12-04
 
 Este roadmap reflete fielmente o estado atual dos arquivos encontrados no repositório, marcando como concluído (`[x]`) tudo que já existe implementado e documentando as fases futuras de aprendizagem e implementação gradual.
