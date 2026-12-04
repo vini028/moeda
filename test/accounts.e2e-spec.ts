@@ -99,7 +99,7 @@ describe('Accounts (e2e)', () => {
       expect(account.id).toMatch(UUID_PATTERN);
       expect(account.userId).toBe(user.id);
       expect(account.currency).toBe('STBC');
-      expect(account.balance).toBe('0');
+      expect(account.balance).toBe('0.00000000');
       expect(account.status).toBe('ACTIVE');
     });
 
@@ -225,6 +225,210 @@ describe('Accounts (e2e)', () => {
     });
   });
 
+  describe('ledger, hold/release/capture and double entry', () => {
+    async function setupOwnedAccount(email = 'ledger@example.com') {
+      const user = await register('Ledger User', email);
+      const account = await createAccount(user.token);
+      return { user, account };
+    }
+
+    function expectBalancedPostings(
+      postings: Array<{ amount: string; type: string }>,
+      amount: string,
+    ) {
+      const debits = postings.filter((posting) => posting.type === 'debit');
+      const credits = postings.filter((posting) => posting.type === 'credit');
+
+      expect(debits).toHaveLength(1);
+      expect(credits).toHaveLength(1);
+      expect(debits[0].amount).toBe(amount);
+      expect(credits[0].amount).toBe(amount);
+    }
+
+    it('credit posts a balanced system debit / user credit entry', async () => {
+      const { user, account } = await setupOwnedAccount();
+
+      const response = await request(app.getHttpServer())
+        .post(`/accounts/${account.id}/credit`)
+        .set('Authorization', `Bearer ${user.token}`)
+        .send({ amount: '100.00000000', description: 'Crédito E2E' })
+        .expect(200);
+
+      expect(response.body.account.balance).toBe('100.00000000');
+      expect(response.body.availableBalance).toBe('100.00000000');
+      expect(response.body.journalEntry.type).toBe('credit');
+      expect(response.body.postings).toHaveLength(2);
+      expectBalancedPostings(response.body.postings, '100.00000000');
+    });
+
+    it('debit posts a balanced user debit / system credit entry and blocks overdraft', async () => {
+      const { user, account } = await setupOwnedAccount();
+
+      await request(app.getHttpServer())
+        .post(`/accounts/${account.id}/credit`)
+        .set('Authorization', `Bearer ${user.token}`)
+        .send({ amount: '100.00000000' })
+        .expect(200);
+
+      const response = await request(app.getHttpServer())
+        .post(`/accounts/${account.id}/debit`)
+        .set('Authorization', `Bearer ${user.token}`)
+        .send({ amount: '25.00000000', description: 'Débito E2E' })
+        .expect(200);
+
+      expect(response.body.account.balance).toBe('75.00000000');
+      expect(response.body.availableBalance).toBe('75.00000000');
+      expect(response.body.journalEntry.type).toBe('debit');
+      expectBalancedPostings(response.body.postings, '25.00000000');
+
+      await request(app.getHttpServer())
+        .post(`/accounts/${account.id}/debit`)
+        .set('Authorization', `Bearer ${user.token}`)
+        .send({ amount: '75.00000001' })
+        .expect(400);
+    });
+
+    it('transfer creates a balanced debit/credit pair between two users', async () => {
+      const userA = await register('Transfer A', 'transfer-a@example.com');
+      const userB = await register('Transfer B', 'transfer-b@example.com');
+      const accountA = await createAccount(userA.token);
+      const accountB = await createAccount(userB.token);
+
+      await request(app.getHttpServer())
+        .post(`/accounts/${accountA.id}/credit`)
+        .set('Authorization', `Bearer ${userA.token}`)
+        .send({ amount: '100.00000000' })
+        .expect(200);
+
+      const response = await request(app.getHttpServer())
+        .post(`/accounts/${accountA.id}/transfer`)
+        .set('Authorization', `Bearer ${userA.token}`)
+        .send({
+          targetAccountId: accountB.id,
+          amount: '40.00000000',
+        })
+        .expect(200);
+
+      expect(response.body.sourceAccount.balance).toBe('60.00000000');
+      expect(response.body.targetAccount.balance).toBe('40.00000000');
+      expect(response.body.journalEntry.type).toBe('transfer');
+      expectBalancedPostings(response.body.postings, '40.00000000');
+    });
+
+    it('hold, release and capture update lockedBalance with balanced ledger entries', async () => {
+      const { user, account } = await setupOwnedAccount('escrow@example.com');
+
+      await request(app.getHttpServer())
+        .post(`/accounts/${account.id}/credit`)
+        .set('Authorization', `Bearer ${user.token}`)
+        .send({ amount: '100.00000000' })
+        .expect(200);
+
+      const hold = await request(app.getHttpServer())
+        .post(`/accounts/${account.id}/hold`)
+        .set('Authorization', `Bearer ${user.token}`)
+        .send({ amount: '30.00000000' })
+        .expect(200);
+
+      expect(hold.body.account.balance).toBe('100.00000000');
+      expect(hold.body.account.lockedBalance).toBe('30.00000000');
+      expect(hold.body.availableBalance).toBe('70.00000000');
+      expect(hold.body.journalEntry.type).toBe('hold');
+      expectBalancedPostings(hold.body.postings, '30.00000000');
+
+      const release = await request(app.getHttpServer())
+        .post(`/accounts/${account.id}/release`)
+        .set('Authorization', `Bearer ${user.token}`)
+        .send({ amount: '10.00000000' })
+        .expect(200);
+
+      expect(release.body.account.balance).toBe('100.00000000');
+      expect(release.body.account.lockedBalance).toBe('20.00000000');
+      expect(release.body.availableBalance).toBe('80.00000000');
+      expect(release.body.journalEntry.type).toBe('release');
+      expectBalancedPostings(release.body.postings, '10.00000000');
+
+      const capture = await request(app.getHttpServer())
+        .post(`/accounts/${account.id}/capture`)
+        .set('Authorization', `Bearer ${user.token}`)
+        .send({ amount: '5.00000000' })
+        .expect(200);
+
+      expect(capture.body.account.balance).toBe('95.00000000');
+      expect(capture.body.account.lockedBalance).toBe('15.00000000');
+      expect(capture.body.availableBalance).toBe('80.00000000');
+      expect(capture.body.journalEntry.type).toBe('capture');
+      expectBalancedPostings(capture.body.postings, '5.00000000');
+
+      const balance = await request(app.getHttpServer())
+        .get(`/accounts/${account.id}/balance`)
+        .set('Authorization', `Bearer ${user.token}`)
+        .expect(200);
+
+      expect(balance.body.balance).toBe('95.00000000');
+      expect(balance.body.lockedBalance).toBe('15.00000000');
+      expect(balance.body.availableBalance).toBe('80.00000000');
+    });
+
+    it('rejects hold/release/capture above the available or locked balance', async () => {
+      const { user, account } = await setupOwnedAccount('limits@example.com');
+
+      await request(app.getHttpServer())
+        .post(`/accounts/${account.id}/credit`)
+        .set('Authorization', `Bearer ${user.token}`)
+        .send({ amount: '50.00000000' })
+        .expect(200);
+
+      await request(app.getHttpServer())
+        .post(`/accounts/${account.id}/hold`)
+        .set('Authorization', `Bearer ${user.token}`)
+        .send({ amount: '50.00000001' })
+        .expect(400);
+
+      await request(app.getHttpServer())
+        .post(`/accounts/${account.id}/hold`)
+        .set('Authorization', `Bearer ${user.token}`)
+        .send({ amount: '20.00000000' })
+        .expect(200);
+
+      await request(app.getHttpServer())
+        .post(`/accounts/${account.id}/release`)
+        .set('Authorization', `Bearer ${user.token}`)
+        .send({ amount: '20.00000001' })
+        .expect(400);
+
+      await request(app.getHttpServer())
+        .post(`/accounts/${account.id}/capture`)
+        .set('Authorization', `Bearer ${user.token}`)
+        .send({ amount: '20.00000001' })
+        .expect(400);
+
+      await request(app.getHttpServer())
+        .post(`/accounts/${account.id}/hold`)
+        .set('Authorization', `Bearer ${user.token}`)
+        .send({ amount: '0' })
+        .expect(400);
+    });
+
+    it('rejects operations on accounts owned by another user', async () => {
+      const userA = await register('Owner A', 'owner-a@example.com');
+      const userB = await register('Owner B', 'owner-b@example.com');
+      const accountB = await createAccount(userB.token);
+
+      await request(app.getHttpServer())
+        .post(`/accounts/${accountB.id}/credit`)
+        .set('Authorization', `Bearer ${userA.token}`)
+        .send({ amount: '10.00000000' })
+        .expect(403);
+
+      await request(app.getHttpServer())
+        .post(`/accounts/${accountB.id}/hold`)
+        .set('Authorization', `Bearer ${userA.token}`)
+        .send({ amount: '10.00000000' })
+        .expect(403);
+    });
+  });
+
   describe('GET /accounts/:id/balance', () => {
     it('returns the balance projection for the owner', async () => {
       const user = await register('User A', 'a@example.com');
@@ -239,7 +443,9 @@ describe('Accounts (e2e)', () => {
         accountId: account.id,
         userId: user.id,
         currency: 'STBC',
-        balance: '0',
+        balance: '0.00000000',
+        lockedBalance: '0.00000000',
+        availableBalance: '0.00000000',
         status: 'ACTIVE',
       });
     });

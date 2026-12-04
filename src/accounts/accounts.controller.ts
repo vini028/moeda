@@ -85,4 +85,37 @@ export class AccountsController {
   ) {
     return this.accountsService.transfer(id, req.user.id, body);
   }
+
+  @Post(':id/hold')
+  @HttpCode(HttpStatus.OK)
+  hold(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() req: AuthenticatedRequest,
+    @Body(new ZodValidationPipe(balanceOperationDto.debitAccountSchema))
+    body: balanceOperationDto.DebitAccountDto,
+  ) {
+    return this.accountsService.hold(id, req.user.id, body);
+  }
+
+  @Post(':id/release')
+  @HttpCode(HttpStatus.OK)
+  release(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() req: AuthenticatedRequest,
+    @Body(new ZodValidationPipe(balanceOperationDto.debitAccountSchema))
+    body: balanceOperationDto.DebitAccountDto,
+  ) {
+    return this.accountsService.release(id, req.user.id, body);
+  }
+
+  @Post(':id/capture')
+  @HttpCode(HttpStatus.OK)
+  capture(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() req: AuthenticatedRequest,
+    @Body(new ZodValidationPipe(balanceOperationDto.debitAccountSchema))
+    body: balanceOperationDto.DebitAccountDto,
+  ) {
+    return this.accountsService.capture(id, req.user.id, body);
+  }
 }

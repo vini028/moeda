@@ -3,7 +3,15 @@ import type {
   CreateUserRecordInput,
   UpdateUserRecordInput,
 } from '../../src/users/repository/users.repository';
-import type { CreateAccountInput } from '../../src/accounts/repository/accounts.repository';
+import type {
+  Account,
+  CreateAccountInput,
+  InternalAccountType,
+} from '../../src/accounts/repository/accounts.repository';
+import type {
+  CreateJournalEntryInput,
+  CreateLedgerPostingInput,
+} from '../../src/ledger/repository/ledger.repository';
 
 /**
  * In-memory repository doubles for E2E tests.
@@ -32,14 +40,8 @@ export interface InMemoryUser {
   createdAt: Date;
 }
 
-export interface InMemoryAccount {
-  id: string;
-  userId: string;
-  currency: string;
-  balance: string;
-  status: string;
-  createdAt: Date;
-  updatedAt: Date;
+export interface InMemoryAccount extends Account {
+  userId: string | null;
 }
 
 export interface PublicUser {
@@ -132,7 +134,9 @@ export class InMemoryAccountsRepository {
   async create(data: CreateAccountInput): Promise<InMemoryAccount> {
     const alreadyExists = this.accounts.some(
       (account) =>
-        account.userId === data.userId && account.currency === data.currency,
+        account.type === 'USER' &&
+        account.userId === data.userId &&
+        account.currency === data.currency,
     );
     if (alreadyExists) {
       throw DUPLICATE_KEY_ERROR();
@@ -142,8 +146,10 @@ export class InMemoryAccountsRepository {
     const created: InMemoryAccount = {
       id: randomUUID(),
       userId: data.userId,
+      type: 'USER',
       currency: data.currency,
-      balance: '0',
+      balance: '0.00000000',
+      lockedBalance: '0.00000000',
       status: 'ACTIVE',
       createdAt: now,
       updatedAt: now,
@@ -156,31 +162,127 @@ export class InMemoryAccountsRepository {
     return this.accounts.find((account) => account.id === id) ?? null;
   }
 
-  findByUserId(userId: string): InMemoryAccount[] {
-    return this.accounts.filter((account) => account.userId === userId);
-  }
-
-  // Phase 4 helpers are not exercised yet, but keep the repository contract.
-  async transaction<T>(
-    callback: (executor: InMemoryAccountsRepository) => Promise<T>,
-  ): Promise<T> {
-    return callback(this);
-  }
-
   async findByIdForUpdate(id: string): Promise<InMemoryAccount | null> {
     return this.findById(id);
   }
 
-  async updateBalance(
+  async lockAccounts(ids: string[]): Promise<InMemoryAccount[]> {
+    const ordered = [...new Set(ids)].sort();
+    return ordered
+      .map((id) => this.accounts.find((account) => account.id === id))
+      .filter((account): account is InMemoryAccount => account !== undefined);
+  }
+
+  async ensureInternalAccount(
+    type: InternalAccountType,
+    currency: string,
+  ): Promise<InMemoryAccount> {
+    const existing = this.accounts.find(
+      (account) => account.type === type && account.currency === currency,
+    );
+    if (existing) {
+      return existing;
+    }
+
+    const now = new Date();
+    const created: InMemoryAccount = {
+      id: randomUUID(),
+      userId: null,
+      type,
+      currency,
+      balance: '0.00000000',
+      lockedBalance: '0.00000000',
+      status: 'ACTIVE',
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.accounts.push(created);
+    return created;
+  }
+
+  findByUserId(userId: string): InMemoryAccount[] {
+    return this.accounts.filter(
+      (account) => account.type === 'USER' && account.userId === userId,
+    );
+  }
+
+  async transaction<T>(
+    callback: (executor: InMemoryAccountsRepository) => Promise<T>,
+  ): Promise<T> {
+    const snapshot = this.accounts.map((account) => ({ ...account }));
+    try {
+      return await callback(this);
+    } catch (error) {
+      this.accounts.splice(0, this.accounts.length, ...snapshot);
+      throw error;
+    }
+  }
+
+  async updateBalances(
     id: string,
-    nextBalance: string,
+    nextValues: { balance: string; lockedBalance: string },
   ): Promise<InMemoryAccount | null> {
     const account = this.accounts.find((candidate) => candidate.id === id);
     if (!account) {
       return null;
     }
-    account.balance = nextBalance;
+    account.balance = nextValues.balance;
+    account.lockedBalance = nextValues.lockedBalance;
     account.updatedAt = new Date();
     return account;
+  }
+}
+
+export interface InMemoryJournalEntry {
+  id: string;
+  description: string;
+  type: string;
+  createdAt: Date;
+}
+
+export interface InMemoryLedgerPosting {
+  id: string;
+  accountId: string;
+  journalEntryId: string;
+  amount: string;
+  type: string;
+  createdAt: Date;
+}
+
+export class InMemoryLedgerRepository {
+  readonly journalEntries: InMemoryJournalEntry[] = [];
+  readonly ledgerPostings: InMemoryLedgerPosting[] = [];
+
+  async createJournalEntry(data: CreateJournalEntryInput) {
+    const entry: InMemoryJournalEntry = {
+      id: randomUUID(),
+      description: data.description,
+      type: data.type,
+      createdAt: new Date(),
+    };
+    this.journalEntries.push(entry);
+    return entry;
+  }
+
+  async createPostings(postings: CreateLedgerPostingInput[]) {
+    const created = postings.map((posting) => ({
+      id: randomUUID(),
+      ...posting,
+      createdAt: new Date(),
+    }));
+    this.ledgerPostings.push(...created);
+    return created;
+  }
+
+  findPostingsByAccountId(accountId: string) {
+    return this.ledgerPostings.filter(
+      (posting) => posting.accountId === accountId,
+    );
+  }
+
+  findPostingsByJournalEntryId(journalEntryId: string) {
+    return this.ledgerPostings.filter(
+      (posting) => posting.journalEntryId === journalEntryId,
+    );
   }
 }

@@ -4,8 +4,10 @@ import { sql } from 'drizzle-orm';
 import { AppModule } from '../../src/app.module';
 import { UsersRepository } from '../../src/users/repository/users.repository';
 import { AccountsRepository } from '../../src/accounts/repository/accounts.repository';
+import { LedgerRepository } from '../../src/ledger/repository/ledger.repository';
 import {
   InMemoryAccountsRepository,
+  InMemoryLedgerRepository,
   InMemoryUsersRepository,
 } from './in-memory-repositories';
 
@@ -13,6 +15,7 @@ export interface TestAppContext {
   app: INestApplication;
   usersRepository: InMemoryUsersRepository;
   accountsRepository: InMemoryAccountsRepository;
+  ledgerRepository: InMemoryLedgerRepository;
 }
 
 /**
@@ -27,6 +30,7 @@ export async function createTestApp(): Promise<TestAppContext> {
   const useRealDb = process.env.E2E_USE_REAL_DB === 'true';
   const usersRepository = new InMemoryUsersRepository();
   const accountsRepository = new InMemoryAccountsRepository();
+  const ledgerRepository = new InMemoryLedgerRepository();
 
   const builder = Test.createTestingModule({
     imports: [AppModule],
@@ -37,7 +41,9 @@ export async function createTestApp(): Promise<TestAppContext> {
       .overrideProvider(UsersRepository)
       .useValue(usersRepository)
       .overrideProvider(AccountsRepository)
-      .useValue(accountsRepository);
+      .useValue(accountsRepository)
+      .overrideProvider(LedgerRepository)
+      .useValue(ledgerRepository);
   }
 
   const moduleFixture: TestingModule = await builder.compile();
@@ -48,8 +54,10 @@ export async function createTestApp(): Promise<TestAppContext> {
     const db = app.get<{ execute: (query: unknown) => Promise<unknown> }>(
       'DrizzleDatabase',
     );
-    await db.execute(sql`TRUNCATE TABLE accounts, users CASCADE`);
+    await db.execute(
+      sql`TRUNCATE TABLE ledger_postings, journal_entries, accounts, users CASCADE`,
+    );
   }
 
-  return { app, usersRepository, accountsRepository };
+  return { app, usersRepository, accountsRepository, ledgerRepository };
 }

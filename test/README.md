@@ -18,10 +18,11 @@ A suíte sobe o `AppModule` real e mantém todo o pipeline HTTP sob teste:
   de `23505` para `ConflictException` e de `account.userId !== currentUserId`
   para `ForbiddenException`.
 
-Apenas a camada de banco é substituída: `UsersRepository` e `AccountsRepository`
-são trocados por implementações em memória em
+Apenas a camada de banco é substituída: `UsersRepository`, `AccountsRepository`
+e `LedgerRepository` são trocados por implementações em memória em
 `test/mocks/in-memory-repositories.ts`. Assim `npm run test:e2e` roda sem
-Docker e sem PostgreSQL, de forma determinística.
+Docker e sem PostgreSQL, de forma determinística, mantendo `LedgerService`,
+`AccountsService` e as partidas dobradas reais sob teste.
 
 `test/setup-e2e.ts` injeta um `JWT_SECRET` exclusivo de teste e um
 `DATABASE_URL` fictício quando eles não existem. Nenhum segredo real do `.env`
@@ -36,7 +37,12 @@ Docker e sem PostgreSQL, de forma determinística.
   ausência de `passwordHash`.
 - `test/accounts.e2e-spec.ts` — rotas protegidas, `401` sem/inválido token,
   isolamento por `req.user.id`, `403` de ownership, `400` de UUID/schema,
-  `404` de conta inexistente, criação/listagem/saldo.
+  `404` de conta inexistente, criação/listagem/saldo, além do ledger de
+  partidas dobradas: `credit`, `debit`, `transfer`, `hold`, `release` e
+  `capture`, com exatamente 2 pernas equilibradas, limite de saldo
+  disponível/`lockedBalance` e `403` de ownership.
+- `test/accounts-concurrency.e2e-spec.ts` — concorrência real com
+  `E2E_USE_REAL_DB=true` (débitos simultâneos e transferências cruzadas).
 
 ## Rodando a suíte E2E contra PostgreSQL real (Docker)
 
@@ -83,8 +89,9 @@ E2E_USE_REAL_DB=true JWT_SECRET=test-only-jwt-secret npm run test:e2e -- --runIn
 ```
 
 Com `E2E_USE_REAL_DB=true`, `test/mocks/test-app.ts` deixa de sobrescrever os
-repositories e executa `TRUNCATE TABLE accounts, users CASCADE` após o boot de
-cada aplicação de teste. Ao terminar, remova o container:
+repositories e executa
+`TRUNCATE TABLE ledger_postings, journal_entries, accounts, users CASCADE` após
+o boot de cada aplicação de teste. Ao terminar, remova o container:
 
 ```bash
 docker stop moeda-e2e-postgres

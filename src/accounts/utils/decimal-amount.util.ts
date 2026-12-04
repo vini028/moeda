@@ -1,6 +1,8 @@
 const SCALE = 8;
-const FACTOR = 10n ** 8n;
-const DECIMAL_REGEX = /^(\d{1,28})(?:\.(\d{1,8}))?$/;
+// Signed so internal SYSTEM accounts can hold negative liability balances
+// (e.g. treasury debits on user credits). User-facing DTO values are validated
+// as positive before reaching this parser.
+const DECIMAL_REGEX = /^(-)?(\d{1,28})(?:\.(\d{1,8}))?$/;
 
 export function parseDecimalToScaledBigInt(value: string): bigint {
   const normalized = value.trim();
@@ -9,9 +11,10 @@ export function parseDecimalToScaledBigInt(value: string): bigint {
     throw new Error(`Valor decimal inválido para numeric(36,8): ${value}`);
   }
 
-  const intPart = match[1];
-  const fracPart = (match[2] ?? '').padEnd(SCALE, '0');
-  return BigInt(`${intPart}${fracPart}`);
+  const intPart = match[2];
+  const fracPart = (match[3] ?? '').padEnd(SCALE, '0');
+  const scaled = BigInt(`${intPart}${fracPart}`);
+  return match[1] ? -scaled : scaled;
 }
 
 export function formatScaledBigIntToDecimal(scaled: bigint): string {

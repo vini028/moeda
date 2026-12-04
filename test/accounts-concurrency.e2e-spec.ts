@@ -91,7 +91,7 @@ const runRealDbConcurrency = process.env.E2E_USE_REAL_DB === 'true';
           .send({ amount: '70.00000000', description: 'Débito concorrente 2' }),
       ]);
 
-      const statuses = [res1.status, res2.status].sort();
+      const statuses = [res1.status, res2.status].sort((a, b) => a - b);
       expect(statuses).toEqual([200, 400]);
 
       const balanceRes = await request(server)

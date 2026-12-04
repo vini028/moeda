@@ -1,12 +1,18 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
-import { accounts } from '../../db/schema/accounts.schema';
+import {
+  accounts,
+  AccountType,
+} from '../../db/schema/accounts.schema';
 
 export type DbExecutor =
   | NodePgDatabase
   | Parameters<Parameters<NodePgDatabase['transaction']>[0]>[0];
+
+export type Account = typeof accounts.$inferSelect;
+export type InternalAccountType = Exclude<AccountType, 'USER'>;
 
 export interface CreateAccountInput {
   userId: string;
@@ -26,6 +32,7 @@ export class AccountsRepository {
       .insert(accounts)
       .values({
         userId: data.userId,
+        type: 'USER',
         currency: data.currency,
       })
       .returning();
@@ -52,6 +59,55 @@ export class AccountsRepository {
     return account ?? null;
   }
 
+  /**
+   * Locks every requested account with SELECT ... FOR UPDATE in deterministic
+   * UUID order, preventing deadlocks between concurrent operations that touch
+   * the same accounts in different roles (e.g. hold vs capture).
+   */
+  async lockAccounts(ids: string[], executor: DbExecutor = this.db) {
+    const orderedIds = [...new Set(ids)].sort();
+    const locked: Account[] = [];
+
+    for (const id of orderedIds) {
+      const account = await this.findByIdForUpdate(id, executor);
+      if (account) {
+        locked.push(account);
+      }
+    }
+
+    return locked;
+  }
+
+  /**
+   * Returns the internal (SYSTEM or ESCROW) account for a currency, creating
+   * it inside the caller's transaction when it does not exist yet.
+   *
+   * `ON CONFLICT DO NOTHING` + the partial unique index on (type, currency)
+   * makes concurrent first-use safe: one transaction inserts, the others wait
+   * and then read the committed row.
+   */
+  async ensureInternalAccount(
+    type: InternalAccountType,
+    currency: string,
+    executor: DbExecutor = this.db,
+  ) {
+    await executor
+      .insert(accounts)
+      .values({
+        userId: null,
+        type,
+        currency,
+      })
+      .onConflictDoNothing();
+
+    const [account] = await executor
+      .select()
+      .from(accounts)
+      .where(and(eq(accounts.type, type), eq(accounts.currency, currency)));
+
+    return account ?? null;
+  }
+
   findByUserId(userId: string, executor: DbExecutor = this.db) {
     return executor
       .select()
@@ -59,15 +115,16 @@ export class AccountsRepository {
       .where(eq(accounts.userId, userId));
   }
 
-  async updateBalance(
+  async updateBalances(
     id: string,
-    nextBalance: string,
+    nextValues: { balance: string; lockedBalance: string },
     executor: DbExecutor = this.db,
   ) {
     const [updated] = await executor
       .update(accounts)
       .set({
-        balance: nextBalance,
+        balance: nextValues.balance,
+        lockedBalance: nextValues.lockedBalance,
         updatedAt: sql`now()`,
       })
       .where(eq(accounts.id, id))
