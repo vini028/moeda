@@ -1,6 +1,6 @@
 CREATE TABLE "accounts" (
-	"id" serial PRIMARY KEY,
-	"user_id" integer NOT NULL,
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+	"user_id" uuid NOT NULL,
 	"currency" varchar(16) DEFAULT 'STBC' NOT NULL,
 	"balance" numeric(36,8) DEFAULT '0' NOT NULL,
 	"status" varchar(20) DEFAULT 'ACTIVE' NOT NULL,

@@ -2,9 +2,9 @@
   "type": "diff",
   "version": "10",
   "dialect": "postgres",
-  "id": "39e46492-b3cc-4456-adb2-e443be455eaf",
+  "id": "f3574939-108f-430b-be80-890c6362bc65",
   "prevIds": [
-    "04e6ca1a-4e56-4382-807b-42ae3f93a4b9"
+    "6bca5e89-b869-4c8f-b40b-3d1b53ba495a"
   ],
   "footprints": [
     {
@@ -66,11 +66,11 @@
         "schema": "public",
         "table": "accounts",
         "name": "id",
-        "type": "serial",
+        "type": "uuid",
         "typeSchema": null,
         "notNull": true,
         "dimensions": 0,
-        "default": null,
+        "default": "gen_random_uuid()",
         "generated": null,
         "identity": null,
         "entityType": "columns"
@@ -82,7 +82,7 @@
         "schema": "public",
         "table": "accounts",
         "name": "user_id",
-        "type": "integer",
+        "type": "uuid",
         "typeSchema": null,
         "notNull": true,
         "dimensions": 0,
