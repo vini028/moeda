@@ -1,53 +1,48 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
-import { InjectDrizzle } from '@nestjs/drizzle';
-import { eq } from 'drizzle-orm';
-import { NodePgDatabase } from 'drizzle-orm/node-postgres';
-import { accounts } from '../db/schema/accounts.schema';
-import { users } from '../db/schema/users.schema';
+import {
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { AccountsRepository } from './repository/accounts.repository';
+import { CreateAccountDto } from './dto/create-account.dto';
 
 @Injectable()
 export class AccountsService {
-  constructor(
-    @InjectDrizzle() private readonly db: NodePgDatabase,
-  ) {}
+  constructor(private readonly accountsRepository: AccountsRepository) {}
 
-  async create(data: { userId: number; currency?: string }) {
-    const [user] = await this.db
-      .select({ id: users.id })
-      .from(users)
-      .where(eq(users.id, data.userId));
-
-    if (!user) {
-      throw new NotFoundException(`Usuário ${data.userId} não encontrado`);
+  async create(currentUserId: string, data: CreateAccountDto) {
+    try {
+      return await this.accountsRepository.create({
+        userId: currentUserId,
+        currency: data.currency,
+      });
+    } catch (err: unknown) {
+      const pgErr = err as { code?: string; cause?: { code?: string } };
+      if (pgErr?.code === '23505' || pgErr?.cause?.code === '23505') {
+        throw new ConflictException('Conta já existente para este usuário e moeda');
+      }
+      throw err;
     }
-
-    const [created] = await this.db
-      .insert(accounts)
-      .values({
-        userId: data.userId,
-        currency: data.currency ?? 'STBC',
-      })
-      .returning();
-
-    return created;
   }
 
-  async findOne(id: number) {
-    const [account] = await this.db
-      .select()
-      .from(accounts)
-      .where(eq(accounts.id, id));
+  findMine(currentUserId: string) {
+    return this.accountsRepository.findByUserId(currentUserId);
+  }
 
+  async findOneForUser(accountId: string, currentUserId: string) {
+    const account = await this.accountsRepository.findById(accountId);
     if (!account) {
-      throw new NotFoundException(`Conta ${id} não encontrada`);
+      throw new NotFoundException(`Conta ${accountId} não encontrada`);
     }
-
+    if (account.userId !== currentUserId) {
+      throw new ForbiddenException('Você não tem permissão para acessar esta conta');
+    }
     return account;
   }
 
-  async getBalance(id: number) {
-    const account = await this.findOne(id);
-
+  async getBalanceForUser(accountId: string, currentUserId: string) {
+    const account = await this.findOneForUser(accountId, currentUserId);
     return {
       accountId: account.id,
       userId: account.userId,
@@ -55,12 +50,5 @@ export class AccountsService {
       balance: account.balance,
       status: account.status,
     };
-  }
-
-  findByUserId(userId: number) {
-    return this.db
-      .select()
-      .from(accounts)
-      .where(eq(accounts.userId, userId));
   }
 }

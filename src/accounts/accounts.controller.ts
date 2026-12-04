@@ -1,3 +1,4 @@
+// src/accounts/accounts.controller.ts
 import {
   Body,
   Controller,
@@ -5,34 +6,52 @@ import {
   HttpCode,
   HttpStatus,
   Param,
-  ParseIntPipe,
+  ParseUUIDPipe,
   Post,
-  Query,
+  Req,
+  UseGuards,
 } from '@nestjs/common';
 import { AccountsService } from './accounts.service';
+import { JwtAuthGuard } from '../guard/jwt-auth.guard';
+import { ZodValidationPipe } from '../common/pipes/zod-validation.pipe';
+import * as createAccountDto from './dto/create-account.dto';
+
+interface AuthenticatedRequest {
+  user: { id: string; email?: string };
+}
 
 @Controller('accounts')
+@UseGuards(JwtAuthGuard)
 export class AccountsController {
   constructor(private readonly accountsService: AccountsService) {}
 
   @Post()
   @HttpCode(HttpStatus.CREATED)
-  create(@Body() body: { userId: number; currency?: string }) {
-    return this.accountsService.create(body);
+  create(
+    @Req() req: AuthenticatedRequest,
+    @Body(new ZodValidationPipe(createAccountDto.createAccountSchema)) body: createAccountDto.CreateAccountDto,
+  ) {
+    return this.accountsService.create(req.user.id, body);
   }
 
   @Get()
-  findByUser(@Query('userId', ParseIntPipe) userId: number) {
-    return this.accountsService.findByUserId(userId);
+  findMine(@Req() req: AuthenticatedRequest) {
+    return this.accountsService.findMine(req.user.id);
   }
 
   @Get(':id')
-  findOne(@Param('id', ParseIntPipe) id: number) {
-    return this.accountsService.findOne(id);
+  findOne(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.accountsService.findOneForUser(id, req.user.id);
   }
 
   @Get(':id/balance')
-  getBalance(@Param('id', ParseIntPipe) id: number) {
-    return this.accountsService.getBalance(id);
+  getBalance(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.accountsService.getBalanceForUser(id, req.user.id);
   }
 }
