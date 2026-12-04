@@ -77,12 +77,27 @@
 
 ---
 
-## Fase 5 — Ledger Imutável (Partidas Dobradas)
+## Fase 5 — Ledger Imutável (Partidas Dobradas) (Concluída)
 
-- [ ] Tabela `journal_entries`: `id`, `description`, `type` (credit/debit/transfer), `created_at`
-- [ ] Tabela `ledger_postings`: `id`, `account_id` (FK), `journal_entry_id` (FK), `amount` (numeric), `type` (debit/credit), `created_at`
-- [ ] Trilha de auditoria completa: toda alteração de saldo deve gerar um registro nas duas tabelas (`journal_entries` + `ledger_postings`)
-- [ ] Separação de saldo disponível vs. bloqueado (`hold`/`escrow`): adicionar campo/ tabela para registrar valores reservados
+- [x] Tabela `journal_entries`: `id`, `description`, `type` (`credit`/`debit`/`transfer`/`hold`/`release`/`capture`), `created_at`
+- [x] Tabela `ledger_postings`: `id`, `account_id` (FK), `journal_entry_id` (FK), `amount` `numeric(36,8)`, `type` (`debit`/`credit`), `created_at`
+- [x] Trilha de auditoria completa: `credit`, `debit`, `transfer`, `hold`, `release` e `capture` gravam `journal_entries` + 2 pernas balanceadas em `ledger_postings` na mesma transação
+- [x] Separação de saldo disponível vs. bloqueado (`hold`/`escrow`): `accounts.locked_balance` + contas internas `SYSTEM`/`ESCROW` por moeda
+- [x] Contas internas determinísticas por moeda (`SYSTEM` para tesouraria/emissão e `ESCROW` para custódia), criadas com `ON CONFLICT DO NOTHING` dentro da transação e bloqueadas com `SELECT ... FOR UPDATE` em ordem de UUID
+- [x] `CHECK` constraints para tipos de lançamento e valores positivos em `ledger_postings`
+- [x] Migration dedicada `drizzle/20261204192028_prevent_ledger_mutation/` criando a função `prevent_ledger_mutation()` e as triggers `BEFORE UPDATE OR DELETE` `journal_entries_immutable` e `ledger_postings_immutable`, impedindo alteração/exclusão de registros históricos no PostgreSQL
+- [x] `src/db/schema/index.ts` reexportando todos os schemas
+- [x] Testes unitários de `LedgerService`/`AccountsService` (partidas dobradas, saldo disponível vs. `lockedBalance`, rollback, concorrência) e E2E cobrindo `credit`, `debit`, `transfer`, `hold`, `release` e `capture`
+- [x] Validação em PostgreSQL real descartável na porta `5433`: migrations aplicadas, constraints/triggers verificadas e `59/59` testes E2E aprovados
+
+**Entregas da Fase 5:**
+
+- Migrations `drizzle/20261204185919_create_accounts_table/`, `drizzle/20261204185930_create_journal_entries/` e `drizzle/20261204185942_create_ledger_postings/` criando cada tabela em uma migration separada, com FKs inline e sem `ALTER`; a de accounts inclui `accounts.type`, `user_id` opcional para contas internas, índices únicos parciais por moeda e `CHECK` constraints.
+- Migration `drizzle/20261204192028_prevent_ledger_mutation/` adicionando a função `prevent_ledger_mutation()` e as triggers `journal_entries_immutable` e `ledger_postings_immutable`.
+- `AccountsRepository.ensureInternalAccount()` garante as contas `SYSTEM`/`ESCROW` por moeda na mesma transação; `lockAccounts()` bloqueia todas as contas envolvidas em ordem determinística por UUID.
+- `AccountsService` agora registra partidas dobradas em todas as operações: `credit` (débito sistema / crédito usuário), `debit` (débito usuário / crédito sistema), `transfer` (débito origem / crédito destino), `hold` (débito usuário / crédito escrow), `release` (débito escrow / crédito usuário) e `capture` (débito escrow / crédito sistema).
+- Falhas de validação ou do ledger revertem toda a transação (`db.transaction`), incluindo criação das contas internas e atualização de saldos.
+- Suíte determinística sem PostgreSQL substitui `UsersRepository`, `AccountsRepository` e `LedgerRepository` por doubles em memória; `E2E_USE_REAL_DB=true` valida o caminho PostgreSQL real.
 
 ---
 
