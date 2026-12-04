@@ -1,4 +1,3 @@
-// src/accounts/accounts.controller.ts
 import {
   Body,
   Controller,
@@ -15,6 +14,8 @@ import { AccountsService } from './accounts.service';
 import { JwtAuthGuard } from '../guard/jwt-auth.guard';
 import { ZodValidationPipe } from '../common/pipes/zod-validation.pipe';
 import * as createAccountDto from './dto/create-account.dto';
+import * as balanceOperationDto from './dto/balance-operation.dto';
+import * as transferAccountDto from './dto/transfer-account.dto';
 
 interface AuthenticatedRequest {
   user: { id: string; email?: string };
@@ -53,5 +54,35 @@ export class AccountsController {
     @Req() req: AuthenticatedRequest,
   ) {
     return this.accountsService.getBalanceForUser(id, req.user.id);
+  }
+
+  @Post(':id/credit')
+  @HttpCode(HttpStatus.OK)
+  credit(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() req: AuthenticatedRequest,
+    @Body(new ZodValidationPipe(balanceOperationDto.creditAccountSchema)) body: balanceOperationDto.CreditAccountDto,
+  ) {
+    return this.accountsService.credit(id, req.user.id, body);
+  }
+
+  @Post(':id/debit')
+  @HttpCode(HttpStatus.OK)
+  debit(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() req: AuthenticatedRequest,
+    @Body(new ZodValidationPipe(balanceOperationDto.debitAccountSchema)) body: balanceOperationDto.DebitAccountDto,
+  ) {
+    return this.accountsService.debit(id, req.user.id, body);
+  }
+
+  @Post(':id/transfer')
+  @HttpCode(HttpStatus.OK)
+  transfer(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() req: AuthenticatedRequest,
+    @Body(new ZodValidationPipe(transferAccountDto.transferAccountSchema)) body: transferAccountDto.TransferAccountDto,
+  ) {
+    return this.accountsService.transfer(id, req.user.id, body);
   }
 }
