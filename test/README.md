@@ -42,26 +42,30 @@ Docker e sem PostgreSQL, de forma determinística.
 
 O `docker-compose.yml` principal **não publica** a porta `5432` no host. Para
 testar a partir da máquina local, suba um PostgreSQL descartável com a porta
-publicada:
+publicada. Use **5433** (e não 5432) para não colidir com um PostgreSQL nativo
+já escutando na porta padrão do host:
 
 ```bash
 docker run --rm -d --name moeda-e2e-postgres \
-  -p 5432:5432 \
+  -p 5433:5432 \
   -e POSTGRES_USER=moeda_test \
   -e POSTGRES_PASSWORD=moeda_test \
   -e POSTGRES_DB=moeda_test \
   postgres:16-alpine
 ```
 
+`test/setup-e2e.ts` já usa `127.0.0.1:5433` como `DATABASE_URL` padrão no modo
+real.
+
 Aplique as migrations no banco de teste:
 
 ```bash
 # PowerShell
-$env:DATABASE_URL = 'postgresql://moeda_test:moeda_test@localhost:5432/moeda_test'
+$env:DATABASE_URL = 'postgresql://moeda_test:moeda_test@localhost:5433/moeda_test'
 npx drizzle-kit migrate
 
 # Bash
-export DATABASE_URL='postgresql://moeda_test:moeda_test@localhost:5432/moeda_test'
+export DATABASE_URL='postgresql://moeda_test:moeda_test@localhost:5433/moeda_test'
 npx drizzle-kit migrate
 ```
 
