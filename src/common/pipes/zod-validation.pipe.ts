@@ -1,6 +1,6 @@
 // src/common/pipes/zod-validation.pipe.ts
 import { PipeTransform, BadRequestException } from '@nestjs/common';
-import { ZodSchema, ZodError } from 'zod';
+import { ZodSchema, ZodError, z } from 'zod';
 
 export class ZodValidationPipe implements PipeTransform {
   constructor(private readonly schema: ZodSchema) {}
@@ -11,7 +11,7 @@ export class ZodValidationPipe implements PipeTransform {
       const error = result.error as ZodError;
       throw new BadRequestException({
         message: 'Falha na validação dos dados de entrada',
-        errors: error.flatten().fieldErrors,
+        errors: z.flattenError(error).fieldErrors,
       });
     }
     return result.data;
