@@ -90,6 +90,22 @@ export class AuthService {
     };
   }
 
+  async assertAdmin(userId: string): Promise<void> {
+    const user = await this.usersRepository.findById(userId);
+
+    if (!user) {
+      throw new UnauthorizedException('Usuário não encontrado');
+    }
+
+    if (user.status && user.status !== 'ACTIVE') {
+      throw new ForbiddenException('Usuário inativo');
+    }
+
+    if (user.role !== 'admin') {
+      throw new ForbiddenException('Acesso restrito a administradores');
+    }
+  }
+
   private signToken(userId: string, email: string, role: string) {
     // `role` is a convenience only; JwtAuthGuard always reloads the user.
     return this.jwtService.signAsync({ sub: userId, email, role });
