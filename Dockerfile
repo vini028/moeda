@@ -7,7 +7,7 @@ COPY package*.json ./
 RUN npm ci
 
 COPY . .
-RUN npx drizzle-kit generate
+RUN npx drizzle-kit check
 RUN npm run build
 
 # --- Etapa 2: Runtime ---

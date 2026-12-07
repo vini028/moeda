@@ -28,6 +28,8 @@ services:
       PORT: 3030
       DATABASE_URL: postgresql://${POSTGRES_USER:-stabecoin_user}:${POSTGRES_PASSWORD:-stabecoin_pass}@postgres:5432/${POSTGRES_DB:-stabecoin_dev}
       JWT_SECRET: ${JWT_SECRET}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
     expose:
       - "3030"
 
