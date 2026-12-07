@@ -52,9 +52,9 @@
 - [x] `AccountsService` com `create`, `findMine`, `findOneForUser` e `getBalanceForUser`; a identidade vem de `req.user.id` (nunca do body) e a listagem é escopada ao usuário autenticado
 - [x] **Validação de DTOs com Zod** (`ZodValidationPipe` nos controllers de `auth`, `users` e `accounts`), tratamento de duplicidade (`ConflictException` para violação `23505`), `ParseUUIDPipe` nos parâmetros de rota
 - [x] **Verificação de *ownership* da conta** (`ForbiddenException` quando `account.userId !== currentUserId`), com `404` para conta inexistente
-- [x] Testes automatizados passando: `npm run build`, `npm test` (6 suítes / 40 testes unitários) e `npm run test:e2e` (4 suítes / 51 testes E2E)
-- [x] Suíte E2E determinística sem PostgreSQL por padrão: sobe o `AppModule` real (controllers, pipes, guard, JWT e services) e substitui apenas `UsersRepository`/`AccountsRepository` por doubles em memória; `E2E_USE_REAL_DB=true` permite rodar contra um PostgreSQL real
-- [ ] **Ressalva:** as rotas de `/users` continuam públicas (incluindo `GET /users` e alteração/exclusão por qualquer `:id`). O guard foi aplicado apenas em `/accounts`; restringir `/users` ao próprio usuário autenticado (ou a um papel administrativo) fica pendente
+- [x] Testes automatizados passando: `npm run build`, `npm run lint`, `npm test` e `npm run test:e2e` (determinístico e contra PostgreSQL real)
+- [x] Suíte E2E determinística sem PostgreSQL por padrão: sobe o `AppModule` real (controllers, pipes, guards, JWT e services) e substitui apenas `UsersRepository`/`AccountsRepository`/`LedgerRepository` por doubles em memória; `E2E_USE_REAL_DB=true` permite rodar contra um PostgreSQL real
+- [x] **Resolvida na Fase 5.1:** `/users` passou a exigir autenticação, com `GET /users` restrito a `admin`, leitura/edição do próprio usuário para `client` e alteração de status apenas por `admin`
 
 ---
 
@@ -101,6 +101,55 @@
 
 ---
 
+## Fase 5.1 — Segurança, Papéis e Integridade de Dados (Concluída)
+
+Esta fase endureceu a base existente sem reescrever a aplicação. O banco é
+recriado do zero a cada boot (`migrate()` em `src/main.ts`), então as migrations
+existentes foram editadas **in place**: não há migrations incrementais nem
+`ALTER TABLE`/`ADD COLUMN`/backfill. Em produção, o mesmo conjunto de regras
+deveria ser aplicado por migrations incrementais versionadas.
+
+### Papéis, status e autenticação
+
+- [x] Papéis `admin` e `client` (`users.role`) com `CHECK` constraint; `POST /auth/register` sempre cria `client`
+- [x] Seed idempotente do primeiro administrador a partir de `ADMIN_EMAIL`/`ADMIN_PASSWORD` no boot (`AdminSeedService`)
+- [x] Status `ACTIVE`, `DISABLED`, `PENDING_DELETION`, `DELETED` com `CHECK` constraint
+- [x] Login bloqueado com `403` para usuário não `ACTIVE`; `JwtAuthGuard` recarrega o usuário do banco a cada requisição, então tokens já emitidos deixam de funcionar imediatamente
+- [x] `RolesGuard` + decorator `@Roles(...)` aplicados em `/users` e nas operações administrativas de `/accounts`
+- [x] Exclusão lógica com carência de 30 dias: `POST /users/me/deletion` agenda a exclusão apenas com saldo zerado, desativa as contas na mesma transação e um job diário (`UserDeletionScheduler`, 03:00) **anonimiza** o registro após o prazo (`Usuário removido`, e-mail `deleted+<uuid>@moeda.invalid`, hash de senha inutilizável, status `DELETED`) sem executar `DELETE` em `users`
+- [x] Reativação por `admin` (`PATCH /users/:id` com `status: ACTIVE`) limpa o agendamento e devolve as contas para `ACTIVE`
+
+### Autorização de contas
+
+- [x] `credit`, `debit`, `hold`, `release` e `capture` são exclusivos de `admin` até a Fase 6
+- [x] `client` pode criar/listar/ler as próprias contas e transferir a partir delas; acesso a conta alheia responde `404` (sem enumeração)
+- [x] Contas internas (`SYSTEM`/`ESCROW`) não podem ser lidas como conta de usuário (`400`)
+- [x] Resumo administrativo `GET /accounts/system/:currency/summary` com saldo do `SYSTEM` e emissão líquida
+- [x] Auditoria de invariantes do ledger (`LedgerAuditService` + `LedgerAuditRepository`) com verificação em `BigInt` escalado (`global_balance`, `account_mismatch`, `unbalanced_entry`, `insufficient_legs`, `mixed_currency`) e rota exclusiva de `admin` `GET /ledger/audit/:currency`
+
+### Integridade no PostgreSQL
+
+- [x] `CHECK` constraints derivadas dos schemas Drizzle: papéis, status, moeda `^[A-Z0-9]{2,16}$`, saldos não negativos para `USER`/`ESCROW`, `locked_balance <= balance` e contas internas sem bloqueio
+- [x] `journal_entries.created_by` (FK para `users`, `ON DELETE RESTRICT`) para auditoria do ator
+- [x] Triggers de imutabilidade agora cobrem `UPDATE`, `DELETE` **e `TRUNCATE`** em `journal_entries`/`ledger_postings`
+- [x] Constraint trigger diferida validando, no commit, que cada lançamento tem ao menos 2 pernas, débitos = créditos e uma única moeda
+- [x] Tipos de data/hora migrados para `timestamptz`
+- [x] Mapeamento central de erros PostgreSQL (`23505`, `23503`, `22003`, `23514`, `40001`, `40P01`) para exceções HTTP em português
+
+### Infraestrutura e testes
+
+- [x] `helmet`, confiança em proxy (`trust proxy`) e validação de `JWT_SECRET` na inicialização
+- [x] Rate limiting global (`ThrottlerModule`) e limite de 5/min em `POST /auth/register` e `POST /auth/login`
+- [x] Testes unitários atualizados/novos: `users`, `accounts`, `auth`, `ledger`, `jwt-auth.guard`, `roles.guard`, `pg-error.util` e schemas de DTO
+- [x] Testes E2E atualizados/novos: papéis, isolamento entre usuários, agendamento/reativação/purga de exclusão, operações administrativas, validação de descrição obrigatória e triggers reais de ledger
+- [x] Validação final contra PostgreSQL real descartável na porta `5433`: migrations aplicadas do zero, `npm run build`, `npm run lint`, `npm test` e `npm run test:e2e` aprovados
+
+**Ressalvas documentadas:**
+
+- O snapshot do Drizzle foi consolidado na última migration existente para refletir o schema final; `npx drizzle-kit check` retorna “Everything's fine” e `npx drizzle-kit generate` retorna “No schema changes”.
+
+---
+
 ## Fase 6 — Idempotência e Fluxos de Mint/Burn
 
 - [ ] Tabela `idempotency_keys`: `key` (unique), `result`, `created_at`, `expires_at`
@@ -125,6 +174,6 @@
 ---
 
 **Documento gerado em:** 2026-12-03
-**Última atualização:** 2026-12-04
+**Última atualização:** 2026-12-07
 
 Este roadmap reflete fielmente o estado atual dos arquivos encontrados no repositório, marcando como concluído (`[x]`) tudo que já existe implementado e documentando as fases futuras de aprendizagem e implementação gradual.

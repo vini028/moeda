@@ -2,24 +2,24 @@
 
 ## Visão Geral
 
-**Moeda** é um backend financeiro para stablecoin focado em consistência transacional estrita, ledger imutável de partidas dobradas, idempotência total e processamento assíncrono confiável. O projeto foi construído como um estudo de implementação de sistemas financeiros com arquitetura robusta e todas as garantias de ACID do PostgreSQL.
+**Moeda** é um backend financeiro para stablecoin focado em consistência transacional estrita, ledger imutável de partidas dobradas, controle de acesso por papéis (`admin` / `client`) e garantias ACID do PostgreSQL.
 
-A aplicação expõe uma API REST completa para gestão de usuários e contas, com proxy reverso Nginx isolando o backend em rede Docker interna. Todas as operações de banco de dados são tratadas via Drizzle ORM com schemas versionados e migrations automatizadas.
+A aplicação expõe uma API REST autenticada via JWT para gestão de usuários, contas e operações financeiras, com proxy reverso Nginx isolando o backend em rede Docker interna. Todas as operações de banco de dados são tratadas via Drizzle ORM com schemas versionados e migrations aplicadas automaticamente no boot.
 
 ---
 
 ## Stack e Arquitetura
 
 | Tecnologia | Papel na Stack |
-|------------|----------------|
-| **NestJS** | Framework aplicacional principal — módulos, controllers, services, pipes de validação, injeção de dependência e pipes HTTP. Usa `@nestjs/drizzle` para integração com Drizzle ORM. |
-| **Drizzle ORM** | ORM headless-typesafe para PostgreSQL. Migrações versionadas via `drizzle-kit`. Schema definition em TypeScript sem migrations SQL manuais (embora SQLs existam como referência). |
-| **PostgreSQL** | Banco de dados relacional principal. Dados de contas, users, ledger/journal e keys de idempotência. Consistência transacional garantida por ACID. |
-| **Nginx** | Proxy reverso que expõe a aplicação ao exterior pela porta `8080` no host, encaminhando tráfego para o container NestJS na porta `3030`. Headers de segurança (`X-Real-IP`, `X-Forwarded-For`, `X-Forwarded-Proto`). |
-| **Docker** | Containerização completa — `docker-compose.yml` orquestra PostgreSQL, NestJS e Nginx. Todos os serviços com reinicialização `unless-stopped` e healthchecks. |
-| **BullMQ** | Fila de mensageria baseada em Redis para processamento assíncrono (mint, burn, reconciliation, webhooks/notifications). Retries com backoff exponencial, jobId determinístico e padrão Outbox. *(planejado para fases futuras)* |
+|---|---|
+| **NestJS** | Framework aplicacional principal — módulos, controllers, services, guards (`JwtAuthGuard`, `RolesGuard`), rate limiting (`ThrottlerModule`), scheduler (`@nestjs/schedule`) e `@nestjs/drizzle`. |
+| **Drizzle ORM** | ORM headless-typesafe para PostgreSQL com schemas em TypeScript e migrations versionadas via `drizzle-kit`. |
+| **PostgreSQL** | Banco de dados relacional principal. Contas, usuários, `journal_entries`, `ledger_postings`, constraints de integridade e triggers de imutabilidade. |
+| **Nginx** | Proxy reverso que expõe a aplicação pela porta `8080` no host (→ `80` no container), encaminhando tráfego para o container NestJS na porta `3030` com headers `X-Real-IP`, `X-Forwarded-For` e `X-Forwarded-Proto`. |
+| **Docker** | Containerização completa — `docker-compose.yml` orquestra PostgreSQL, NestJS e Nginx com `restart: unless-stopped` e healthcheck no banco. |
+| **BullMQ** | Fila de mensageria baseada em Redis para processamento assíncrono (mint, burn, reconciliation, webhooks/notifications). *(planejado para a Fase 7)* |
 
-### Diagrama de Fluxo (ASCII)
+### Diagrama de Fluxo
 
 ```
 Cliente
@@ -31,7 +31,7 @@ Nginx (porta 8080 no host)
 NestJS (porta 3030 interno, rede Docker)
   │
   ▼
-PostgreSQL (porta 5432 interna, rede Docker — não exposta ao host)
+PostgreSQL (porta 5432 interno, rede Docker — não exposta ao host)
 ```
 
 ---
@@ -41,174 +41,159 @@ PostgreSQL (porta 5432 interna, rede Docker — não exposta ao host)
 ```
 moeda/
 ├── src/
-│   ├── users/           ← controllers, services, modules de users
-│   │   ├── users.controller.ts
-│   │   ├── users.service.ts
-│   │   └── users.module.ts
-│   ├── accounts/        ← controllers, services, modules de accounts
-│   │   ├── accounts.controller.ts
-│   │   ├── accounts.service.ts
-│   │   └── accounts.module.ts
+│   ├── auth/            ← registro, login e emissão de JWT
+│   ├── users/           ← gestão de usuários, seed de admin e purga/anonimização agendada
+│   ├── accounts/        ← contas, saldos, transferências, hold/release/capture e aritmética decimal
+│   ├── ledger/          ← registro de partidas dobradas e auditoria de invariantes
+│   ├── guard/           ← JwtAuthGuard, RolesGuard, @Roles e configuração do JWT
+│   ├── common/          ← ZodValidationPipe, schemas compartilhados e mapeamento de erros PostgreSQL
+│   ├── config/          ← leitura e validação fail-fast de variáveis de ambiente
 │   ├── db/
-│   │   ├── schema/      ← schemas Drizzle (users.schema.ts, accounts.schema.ts)
-│   │   ├── conn/        ← conexão com banco
-│   │   └── drizzle.config.ts
-│   ├── app.module.ts    ← root module importando DrizzleModule, UsersModule, AccountsModule
-│   └── main.ts          ← entrada da aplicação (NestFactory.create + listen)
+│   │   └── schema/      ← schemas Drizzle (users, accounts, journal-entries, ledger-postings)
+│   ├── app.module.ts    ← root module (DrizzleModule, ScheduleModule, ThrottlerModule e módulos de domínio)
+│   └── main.ts          ← bootstrap (helmet, trust proxy, migrate() e listen)
+├── test/                ← suíte E2E determinística (in-memory) e contra PostgreSQL real
+├── drizzle/             ← migrations geradas pelo drizzle-kit + triggers SQL
+├── drizzle.config.ts    ← configuração do drizzle-kit
 ├── docker-compose.yml   ← orquestração de PostgreSQL, NestJS e Nginx
 ├── nginx.conf         ← configuração do proxy reverso
-├── Dockerfile         ← build e runtime da aplicação NestJS (multi-stage)
+├── Dockerfile         ← build multi-stage (check de migrations + build NestJS + runtime)
 ├── .env.example       ← variáveis de ambiente necessárias
-├── drizzle/           ← diretório de migrations geradas pelo drizzle-kit
-└── ROADMAP.md         ← roadmap de fases do projeto
+└── ROADMAP.md         ← roadmap detalhado de fases do projeto
 ```
 
 ---
 
 ## Pré-requisitos e Configuração (`.env`)
 
-### Docker / Docker Compose
-
-```bash
-docker compose up -d --build
-```
-
-### Node.js
-
-Para desenvolvimento local (sem Docker):
-
-```bash
-node --version  # ^20 ou ^22 recomendado
-npm install
-npm run start:dev
-```
-
 ### Variáveis de Ambiente
 
-Copie `.env.example` para `.env` e ajuste conforme necessário:
+Copie `.env.example` para `.env` e ajuste os segredos antes de subir os containers:
 
-```env
-# .env.example
-POSTGRES_USER=stabecoin_user
-POSTGRES_PASSWORD=stabecoin_pass
-POSTGRES_DB=stabecoin_dev
-POSTGRES_PORT=5432
-NGINX_PORT=8080
-
-DATABASE_URL=postgresql://stabecoin_user:stabecoin_pass@localhost:5432/stabecoin_dev
-```
-
-| Variável | Padrão | Descrição |
-|----------|--------|-----------|
+| Variável | Padrão / Exemplo | Descrição |
+|---|---|---|
 | `POSTGRES_USER` | `stabecoin_user` | Usuário do PostgreSQL |
 | `POSTGRES_PASSWORD` | `stabecoin_pass` | Senha do PostgreSQL |
 | `POSTGRES_DB` | `stabecoin_dev` | Nome do banco de dados |
-| `POSTGRES_PORT` | `5432` | Porta do PostgreSQL (interno) |
+| `POSTGRES_PORT` | `5432` | Porta do PostgreSQL (uso local/interno) |
 | `NGINX_PORT` | `8080` | Porta exposta pelo Nginx no host |
-| `DATABASE_URL` | `postgresql://...` | URL de conexão completa usada pelo Drizzle/NestJS |
+| `JWT_SECRET` | *(obrigatório)* | Segredo de assinatura/verificação dos tokens JWT |
+| `DATABASE_URL` | `postgresql://...` | URL de conexão usada localmente e pelo `drizzle-kit` |
+| `ADMIN_EMAIL` | `admin@moeda.local` | E-mail do administrador inicial criado de forma idempotente no boot |
+| `ADMIN_PASSWORD` | *(opcional no boot)* | Senha do administrador inicial (se ausente, nenhum admin é criado automaticamente) |
 
-> **Importante**: A porta do PostgreSQL (`5432`) **não é exposta** ao host nem ao Docker host externo. Acesso somente pela rede interna do Docker (nestjs ↔ postgres). O Nginx proxy não encaminha tráfego para a porta do banco.
+> **Importante**: A porta do PostgreSQL (`5432`) **não é exposta** ao host no `docker-compose.yml`. O acesso ao banco ocorre apenas pela rede interna do Docker (`nestjs` ↔ `postgres`).
 
 ---
 
-## Como Rodar o Projeto (Docker + Nginx)
+## Como Rodar o Projeto
 
-### 1. Subir os containers
+### Docker + Nginx (recomendado)
 
 ```bash
 docker compose up -d --build
-```
-
-### 2. Verificar status
-
-```bash
 docker compose ps
 ```
 
-Você deverá ver três serviços rodando:
-- `stabecoin-postgres` — saudável (healthcheck passing)
-- `stabecoin-nestjs` — rodando na porta 3030 interna
-- `stabecoin-nginx` — expondo porta 8080 no host
+Serviços ativos esperados:
+- `moeda-postgres` — saudável (`healthy`)
+- `moeda-nestjs` — rodando na porta interna `3030` (aplica as migrations de `./drizzle` automaticamente no boot via `src/main.ts`)
+- `moeda-nginx` — proxy reverso expondo a porta `8080` no host
 
-### 3. Gerar e aplicar migrations do Drizzle (rede interna)
-
-Dentro do container NestJS ou usando o Docker Compose run:
+Para executar comandos Drizzle manualmente na rede interna:
 
 ```bash
-# Gerar nova migration (se necessário)
-docker compose exec nestjs npx drizzle-kit generate
-
-# Aplicar migration na rede interna (não expõe porta 5432 ao host)
-docker compose exec nesty npx drizzle-kit migrate
+docker compose exec nestjs npx drizzle-kit check
+docker compose exec nestjs npx drizzle-kit migrate
 ```
 
-> **Nota**: Como o PostgreSQL não tem a porta 5432 exposta no `docker-compose.yml`, todas as operações de migration devem ser feitas através do `docker compose exec` no container `nestjs`, que se comunica com o PostgreSQL pelo hostname `postgres` na porta `5432` internamente.
+### Desenvolvimento local (sem Docker)
+
+```bash
+npm install
+npm run start:dev
+```
 
 ---
 
 ## Endpoints Disponíveis
 
-Todos os endpoints são acessados pela porta única do Nginx: **`http://localhost:8080`**
+Todos os endpoints são acessados via Nginx em **`http://localhost:8080`**. Rotas protegidas exigem `Authorization: Bearer <token>`.
 
-### `/users` — Gestão de usuários
+### `/auth` — Autenticação (público, rate limit 5/min)
 
-| Método | Rota | Descrição | Exemplo (curl) |
-|--------|------|-----------|----------------|
-| `POST` | `/users` | Cria um novo usuário | `curl -X POST http://localhost:8080/users -H "Content-Type: application/json" -d '{"name":"João Silva","email":"joao@teste.com"}'` |
-| `GET` | `/users` | Lista todos os usuários | `curl -X GET http://localhost:8080/users` |
-| `GET` | `/users/:id` | Busca usuário por ID | `curl -X GET http://localhost:8080/users/1` |
-| `PATCH` | `/users/:id` | Atualiza dados do usuário | `curl -X PATCH http://localhost:8080/users/1 -H "Content-Type: application/json" -d '{"name":"João Silva Atualizado"}'` |
-| `DELETE` | `/users/:id` | Remove usuário | `curl -X DELETE http://localhost:8080/users/1` |
+| Método | Rota | Descrição |
+|---|---|---|
+| `POST` | `/auth/register` | Registra um usuário com papel `client` e retorna `{ user, accessToken }` |
+| `POST` | `/auth/login` | Autentica usuário `ACTIVE` e retorna `{ user, accessToken }` |
 
-### `/accounts` — Gestão de contas
+### `/users` — Gestão de usuários (autenticado)
 
-| Método | Rota | Descrição | Exemplo (curl) |
-|--------|------|-----------|----------------|
-| `POST` | `/accounts` | Cria uma nova conta para um usuário | `curl -X POST http://localhost:8080/accounts -H "Content-Type: application/json" -d '{"userId":1,"currency":"STBC"}'` |
-| `GET` | `/accounts` | Lista contas por userId (query param) | `curl -X GET "http://localhost:8080/accounts?userId=1"` |
-| `GET` | `/accounts/:id` | Busca conta por ID | `curl -X GET http://localhost:8080/accounts/1` |
-| `GET` | `/accounts/:id/balance` | Retorna saldo e status da conta | `curl -X GET http://localhost:8080/accounts/1/balance` |
-| `POST` | `/accounts/:id/credit` | Credita valor com transação atômica | `curl -X POST http://localhost:8080/accounts/1/credit -H "Content-Type: application/json" -d '{"amount":"10.00000000"}'` |
-| `POST` | `/accounts/:id/debit` | Debita valor com bloqueio de saldo negativo | `curl -X POST http://localhost:8080/accounts/1/debit -H "Content-Type: application/json" -d '{"amount":"5.00000000"}'` |
-| `POST` | `/accounts/:id/transfer` | Transfere entre contas com lock ordenado | `curl -X POST http://localhost:8080/accounts/1/transfer -H "Content-Type: application/json" -d '{"targetAccountId":"2","amount":"3.00000000"}'` |
+| Método | Rota | Permissão | Descrição |
+|---|---|---|---|
+| `GET` | `/users` | `admin` | Lista usuários com paginação (`limit`, `offset`) |
+| `GET` | `/users/me` | Autenticado | Retorna o usuário autenticado |
+| `GET` | `/users/:id` | Próprio usuário ou `admin` | Busca usuário por UUID (`404` para terceiros quando `client`) |
+| `PATCH` | `/users/:id` | Próprio usuário ou `admin` | `client` atualiza `email`/`password` confirmando `currentPassword`; `admin` altera `status` (`ACTIVE`/`DISABLED`) de outros usuários |
+| `POST` | `/users/me/deletion` | `client` | Agenda exclusão com carência de 30 dias (exige saldo zerado e desativa contas) |
+
+### `/accounts` — Gestão de contas e operações financeiras (autenticado)
+
+| Método | Rota | Permissão | Descrição |
+|---|---|---|---|
+| `POST` | `/accounts` | Autenticado | Cria conta `USER` para o usuário autenticado (moeda padrão `STBC`) |
+| `GET` | `/accounts` | Autenticado | Lista as contas do usuário autenticado |
+| `GET` | `/accounts/system/:currency/summary` | `admin` | Retorna saldo da conta `SYSTEM` e emissão líquida da moeda |
+| `GET` | `/accounts/:id` | Dono da conta | Retorna dados da conta (`404` para conta alheia, `400` para conta interna) |
+| `GET` | `/accounts/:id/balance` | Dono da conta | Retorna `balance`, `lockedBalance`, `availableBalance` e `status` |
+| `POST` | `/accounts/:id/credit` | `admin` | Credita conta com transação atômica e lançamento dobrado (`SYSTEM` → `USER`) |
+| `POST` | `/accounts/:id/debit` | `admin` | Debita conta respeitando saldo disponível (`USER` → `SYSTEM`) |
+| `POST` | `/accounts/:id/transfer` | Dono da origem | Transfere entre contas de mesma moeda com lock ordenado por UUID |
+| `POST` | `/accounts/:id/hold` | `admin` | Bloqueia saldo disponível (`USER` → `ESCROW`, incrementa `lockedBalance`) |
+| `POST` | `/accounts/:id/release` | `admin` | Libera saldo bloqueado (`ESCROW` → `USER`, reduz `lockedBalance`) |
+| `POST` | `/accounts/:id/capture` | `admin` | Captura saldo bloqueado (`ESCROW` → `SYSTEM`, reduz `balance` e `lockedBalance`) |
+
+### `/ledger/audit` — Auditoria do ledger (`admin`)
+
+| Método | Rota | Descrição |
+|---|---|---|
+| `GET` | `/ledger/audit/:currency` | Verifica invariantes contábeis da moeda (`global_balance`, `account_mismatch`, `unbalanced_entry`, `insufficient_legs`, `mixed_currency`) |
+
+Formato da resposta (`200 OK`):
+
+```json
+{
+  "ok": true,
+  "violations": []
+}
+```
+
+---
+
+## Testes e Qualidade
+
+Consulte [test/README.md](file:///c:/Users/AES-Vinicius/StudioProjects/NestJS/moeda/test/README.md) para detalhes da suíte unitária, suíte E2E determinística e execução contra PostgreSQL real (`E2E_USE_REAL_DB=true`).
+
+```bash
+npm run lint
+npm run build
+npm test
+npm run test:e2e
+```
 
 ---
 
 ## Roadmap
 
-O progresso do projeto segue as fases definidas em `ROADMAP.md`:
+Progresso detalhado em [ROADMAP.md](file:///c:/Users/AES-Vinicius/StudioProjects/NestJS/moeda/ROADMAP.md):
 
-| Fase | Status | Próximos Passos |
-|------|--------|-----------------|
-| **Fase 1** — Ambiente e Rede Isolada | ✅ Concluída | — |
-| **Fase 2** — Fundamentos NestJS + Drizzle e CRUD de Usuários | ✅ Concluída | — |
-| **Fase 3** — Contas e Validações | 🟄 Em Andamento | Validação robusta de DTOs (Zod/Valibot), tratamento de erros de duplicidade/ConflictException, cobertura de testes unitários |
-| **Fase 4** — Transações Atômicas e Concorrência | ✅ Concluída | `db.transaction(...)`, `SELECT ... FOR UPDATE` com lock ordenado, bloqueio de saldo negativo e testes de concorrência com PostgreSQL isolado na porta `5433` |
-| **Fase 5** — Ledger Imutável (Partidas Dobradas) | 🟥 Por iniciar | Tabela `journal_entries`, tabela `ledger_postings`, trilha de auditoria, separação de saldo disponível vs. bloqueado |
-| **Fase 6** — Idempotência e Fluxos de Mint/Burn | 🟥 Por iniciar | Tabela `idempotency_keys`, regras de mint/burn, garantia de lastro token |
-| **Fase 7** — Filas Assíncronas com BullMQ | 🟥 Por iniciar | Redis no docker-compose, filas `mint-settlement`, `burn-payout`, `reconciliation`, `webhooks-notifications`, retries com backoff exponencial, padrão Outbox |
-
----
-
-## Status da Documentação
-
-Este `README.md` foi gerado a partir de uma inspeção completa do repositório, cruzando as seguintes fontes:
-
-- `package.json` — dependências e scripts
-- `docker-compose.yml` — serviços, portas, dependências e healthchecks
-- `nginx.conf` — configuração de proxy reverso e headers
-- `Dockerfile` — build multi-stage da aplicação NestJS
-- `.env.example` — variáveis de ambiente documentadas
-- `drizzle.config.ts` — configuração de schema e migrations
-- `src/` — controllers, services, schemas e módulos reais
-- `ROADMAP.md` — roadmap de fases e status atuais
-
-**Ajustes realizados para alinhamento:**
-
-1. Título e visão geral reescritos para refletir o foco "stablecoin / backend financeiro" do projeto.
-2. Stack e arquitetura atualizadas para incluir Drizzle ORM, diagrama ASCII de fluxo e versionamento correto das dependências (NestJS ^12, Drizzle ^1.0-rc.6).
-3. Seção de endpoints populada com as rotas reais encontradas nos controllers (`/users` e `/accounts` com todos os métodos HTTP).
-4. Porta do Nginx documentada como única exposta (`8080`) com isolamento do PostgreSQL (`5432` interno apenas).
-5. Roadmap linkado e resumido, conectando o estado atual ao próximo steps implementáveis.
-6. Variáveis de ambiente mapeadas exatamente do `.env.example`/`docker-compose.yml`, garantindo que DATABASE_URL, NGINX_PORT e POSTGRES_* batem com o código.
-7. Observação adicionada sobre a porta do PostgreSQL não ser exposta, exigindo `docker compose exec` para operations de migration.
+| Fase | Status | Resumo |
+|---|---|---|
+| **Fase 1** — Ambiente e Rede Isolada | ✅ Concluída | Docker Compose (PostgreSQL, NestJS, Nginx), healthcheck e rede interna |
+| **Fase 2** — Fundamentos NestJS + Drizzle e Usuários | ✅ Concluída | Schemas Drizzle, migrations no boot, JWT + bcrypt |
+| **Fase 3** — Contas, Validações e Guards | ✅ Concluída | Zod pipes, UUIDs, ownership e isolamento por usuário |
+| **Fase 4** — Transações Atômicas e Concorrência | ✅ Concluída | `db.transaction`, `FOR UPDATE` ordenado por UUID e aritmética `BigInt` |
+| **Fase 5** — Ledger Imutável (Partidas Dobradas) | ✅ Concluída | `journal_entries`, `ledger_postings`, `SYSTEM`/`ESCROW`, `hold`/`release`/`capture` e triggers SQL |
+| **Fase 5.1** — Segurança, Papéis e Integridade | ✅ Concluída | RBAC (`admin`/`client`), exclusão lógica com carência, auditoria do ledger e `Helmet`/`Throttler` |
+| **Fase 6** — Idempotência e Fluxos de Mint/Burn | 🟥 Por iniciar | `idempotency_keys`, lastro/reservas e regras de mint/burn |
+| **Fase 7** — Filas Assíncronas com BullMQ | 🟥 Por iniciar | Redis, filas de liquidação/conciliação/webhooks e padrão Outbox |

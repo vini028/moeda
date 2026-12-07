@@ -7,49 +7,95 @@
 | `npm test` | Testes unitários (`src/**/*.spec.ts`) | Não |
 | `npm run test:e2e` | Testes E2E (`test/**/*.e2e-spec.ts`) | Não (modo determinístico) |
 | `npm run build` | Compila a aplicação | Não |
+| `npm run lint` | Análise estática com `oxlint --type-aware` | Não |
+
+Estado atual: **14 suítes / 166 testes unitários** e **7 suítes / 113 testes
+E2E** (no modo determinístico, 110 passam e 3 ficam `skipped` além da suíte de
+imutabilidade real quando `E2E_USE_REAL_DB` não é `true`).
 
 ## Suíte E2E determinística (padrão)
 
 A suíte sobe o `AppModule` real e mantém todo o pipeline HTTP sob teste:
 
 - controllers, `ZodValidationPipe`, `ParseUUIDPipe`;
-- `JwtAuthGuard` e `JwtModule` reais (token assinado/verificado de verdade);
-- `AuthService`, `UsersService` e `AccountsService` reais, incluindo o mapeamento
-  de `23505` para `ConflictException` e de `account.userId !== currentUserId`
-  para `ForbiddenException`.
+- `JwtAuthGuard`, `RolesGuard` e `JwtModule` reais (token assinado/verificado de
+  verdade, com recarga do usuário no banco a cada requisição);
+- `AuthService`, `UsersService`, `AccountsService` e `LedgerService` reais.
 
 Apenas a camada de banco é substituída: `UsersRepository`, `AccountsRepository`
 e `LedgerRepository` são trocados por implementações em memória em
 `test/mocks/in-memory-repositories.ts`. Assim `npm run test:e2e` roda sem
-Docker e sem PostgreSQL, de forma determinística, mantendo `LedgerService`,
-`AccountsService` e as partidas dobradas reais sob teste.
+Docker e sem PostgreSQL, de forma determinística.
 
-`test/setup-e2e.ts` injeta um `JWT_SECRET` exclusivo de teste e um
-`DATABASE_URL` fictício quando eles não existem. Nenhum segredo real do `.env`
-é lido ou reproduzido nos testes.
+`test/setup-e2e.ts` injeta:
+
+- `JWT_SECRET` exclusivo de teste;
+- `ADMIN_EMAIL=admin@moeda.test` e `ADMIN_PASSWORD=admin-password-123`, usados
+  pelo `AdminSeedService` para semear o administrador em cada app de teste;
+- um `DATABASE_URL` fictício quando não existe.
+
+Nenhum segredo real do `.env` é lido ou reproduzido nos testes.
 
 ### Cobertura
 
 - `test/app.e2e-spec.ts` — `GET /`.
-- `test/auth.e2e-spec.ts` — `POST /auth/register`, `POST /auth/login`,
-  `accessToken`, ausência de `passwordHash`, `409`, `401`, `400`.
-- `test/users.e2e-spec.ts` — CRUD de `/users`, UUIDs, `400`/`404`/`409`,
-  ausência de `passwordHash`.
+- `test/auth.e2e-spec.ts` — registro sempre como `client`, login, `accessToken`,
+  ausência de `passwordHash`, `409`, `401`, `400` e bloqueio de login para
+  usuários não `ACTIVE`.
+- `test/users.e2e-spec.ts` — autorização por papel, `GET /users` apenas para
+  `admin`, leitura do próprio usuário, `GET /users/me`, `PATCH` com schemas
+  estritos (cliente confirma senha atual; admin só altera status), ocultação de
+  outro usuário com `404`, `409` de e-mail duplicado, desativação/reativação,
+  agendamento de exclusão com carência de 30 dias, bloqueio por saldo
+  remanescente, purga que anonimiza sem apagar a linha e ausência de `DELETE`
+  físico.
 - `test/accounts.e2e-spec.ts` — rotas protegidas, `401` sem/inválido token,
-  isolamento por `req.user.id`, `403` de ownership, `400` de UUID/schema,
-  `404` de conta inexistente, criação/listagem/saldo, além do ledger de
-  partidas dobradas: `credit`, `debit`, `transfer`, `hold`, `release` e
-  `capture`, com exatamente 2 pernas equilibradas, limite de saldo
-  disponível/`lockedBalance` e `403` de ownership.
+  isolamento por `req.user.id`, `404` de conta alheia, `400` de UUID/schema,
+  criação/listagem/saldo, `403` de `client` em `credit`/`debit`/`hold`/`release`/
+  `capture` e no resumo do sistema, operações administrativas em conta de
+  terceiro, `createdBy` no lançamento, ledger de partidas dobradas
+  (`credit`, `debit`, `transfer`, `hold`, `release`, `capture`) com exatamente
+  2 pernas equilibradas, limite de saldo disponível/`lockedBalance` e descrição
+  obrigatória.
 - `test/accounts-concurrency.e2e-spec.ts` — concorrência real com
-  `E2E_USE_REAL_DB=true` (débitos simultâneos e transferências cruzadas).
+  `E2E_USE_REAL_DB=true` (débitos simultâneos via admin e transferências
+  cruzadas entre usuários).
+- `test/ledger-audit.e2e-spec.ts` — rota `GET /ledger/audit/:currency`
+  (`401`, `403`, `400`, estado consistente e detecção de corrupção SQL direta
+  quando `E2E_USE_REAL_DB=true`).
+- `test/ledger-immutability.e2e-spec.ts` — triggers reais de `UPDATE`/`DELETE`/
+  `TRUNCATE`, constraint trigger diferida de lançamento balanceado e rejeição de
+  pernas em moedas diferentes.
 
-## Rodando a suíte E2E contra PostgreSQL real (Docker)
+## Testes unitários
 
-O `docker-compose.yml` principal **não publica** a porta `5432` no host. Para
-testar a partir da máquina local, suba um PostgreSQL descartável com a porta
-publicada. Use **5433** (e não 5432) para não colidir com um PostgreSQL nativo
-já escutando na porta padrão do host:
+Além de services, guards e pipes, a suíte cobre explicitamente:
+
+- `src/users/users.service.spec.ts` — PATCH por papel, confirmação de senha,
+  agendamento/reativação/purga idempotente;
+- `src/users/user-deletion.scheduler.spec.ts` — job diário de purga delega ao
+  service;
+- `src/accounts/accounts.service.spec.ts` — partidas dobradas, rollback,
+  concorrência, permissões administrativas e invariantes de saldo;
+- `src/guard/jwt-auth.guard.spec.ts` — recarga do banco e rejeição de usuário
+  `DISABLED`/`PENDING_DELETION`/`DELETED`;
+- `src/guard/roles.guard.spec.ts` — `403` para papel insuficiente;
+- `src/common/errors/pg-error.util.spec.ts` — mapeamento de SQLSTATE;
+- `src/common/validation/field-schemas.spec.ts` — e-mail normalizado e senha de
+  até 72 bytes (contando UTF-8);
+- `src/accounts/dto/accounts.dto.spec.ts` — moeda normalizada, valor decimal e
+  descrição obrigatória;
+- `src/users/dto/update-user.dto.spec.ts` — schemas estritos de cliente/admin.
+
+## Rodando a suíte E2E contra PostgreSQL real
+
+O modo real exercita migrations, constraints, triggers, transações e locks de
+verdade. `test/jest-e2e.json` já define `maxWorkers: 1` para impedir que duas
+suítes truncando o mesmo banco rodem em paralelo.
+
+### 1. Subir um PostgreSQL descartável
+
+Com Docker:
 
 ```bash
 docker run --rm -d --name moeda-e2e-postgres \
@@ -60,44 +106,96 @@ docker run --rm -d --name moeda-e2e-postgres \
   postgres:16-alpine
 ```
 
-`test/setup-e2e.ts` já usa `127.0.0.1:5433` como `DATABASE_URL` padrão no modo
-real.
+Use **5433** (e não 5432) para não colidir com um PostgreSQL nativo já
+escutando na porta padrão do host.
 
-Aplique as migrations no banco de teste:
+Alternativa sem Docker (Windows, PostgreSQL local):
+
+```powershell
+$pg = 'C:\Program Files\PostgreSQL\18\bin'
+$dir = "$env:TEMP\moeda-pg-e2e"
+& "$pg\initdb.exe" -D $dir -U moeda_test --auth=trust --encoding=UTF8 --no-locale
+& "$pg\pg_ctl.exe" -D $dir -l "$dir\server.log" -o '"-p 5433 -c listen_addresses=127.0.0.1"' start
+& "$pg\createdb.exe" -h 127.0.0.1 -p 5433 -U moeda_test moeda_test
+```
+
+### 2. Aplicar as migrations do zero
 
 ```bash
 # PowerShell
-$env:DATABASE_URL = 'postgresql://moeda_test:moeda_test@localhost:5433/moeda_test'
+$env:DATABASE_URL = 'postgresql://moeda_test:moeda_test@127.0.0.1:5433/moeda_test'
 npx drizzle-kit migrate
 
 # Bash
-export DATABASE_URL='postgresql://moeda_test:moeda_test@localhost:5433/moeda_test'
+export DATABASE_URL='postgresql://moeda_test:moeda_test@127.0.0.1:5433/moeda_test'
 npx drizzle-kit migrate
 ```
 
-Rode a suíte com o modo real habilitado. Use `--runInBand` porque cada teste
-trunca as tabelas antes de executar:
+### 3. Rodar a suíte
 
 ```bash
 # PowerShell
 $env:E2E_USE_REAL_DB = 'true'
+$env:DATABASE_URL = 'postgresql://moeda_test:moeda_test@127.0.0.1:5433/moeda_test'
 $env:JWT_SECRET = 'test-only-jwt-secret'
-npm run test:e2e -- --runInBand
+$env:ADMIN_EMAIL = 'admin@moeda.test'
+$env:ADMIN_PASSWORD = 'admin-password-123'
+npm run test:e2e
 
 # Bash
-E2E_USE_REAL_DB=true JWT_SECRET=test-only-jwt-secret npm run test:e2e -- --runInBand
+E2E_USE_REAL_DB=true \
+DATABASE_URL='postgresql://moeda_test:moeda_test@127.0.0.1:5433/moeda_test' \
+JWT_SECRET='test-only-jwt-secret' \
+ADMIN_EMAIL='admin@moeda.test' \
+ADMIN_PASSWORD='admin-password-123' \
+npm run test:e2e
 ```
 
 Com `E2E_USE_REAL_DB=true`, `test/mocks/test-app.ts` deixa de sobrescrever os
-repositories e executa
-`TRUNCATE TABLE ledger_postings, journal_entries, accounts, users CASCADE` após
-o boot de cada aplicação de teste. Ao terminar, remova o container:
+repositories. Antes de cada `app.init()`, ele executa:
+
+```sql
+SET LOCAL session_replication_role = replica;
+TRUNCATE TABLE ledger_postings, journal_entries, accounts, users CASCADE;
+```
+
+`session_replication_role = replica` é necessário porque as triggers de
+imutabilidade bloqueiam `TRUNCATE` nas tabelas do ledger. O truncate acontece
+**antes** do boot, de modo que o `AdminSeedService` recria o administrador em
+seguida.
+
+### 4. Encerrar o banco descartável
 
 ```bash
 docker stop moeda-e2e-postgres
 ```
 
-> Alternativa: use o `docker-compose.yml` do projeto subindo `postgres` + `nestjs`
-> (`docker compose up -d --build`) e valide os endpoints manualmente. O serviço
-> `nestjs` aplica as migrations no boot (`src/main.ts`), mas não expõe o banco ao
-> host nem inclui as dependências de teste na imagem de runtime.
+No Windows com PostgreSQL local:
+
+```powershell
+& 'C:\Program Files\PostgreSQL\18\bin\pg_ctl.exe' -D "$env:TEMP\moeda-pg-e2e" stop
+```
+
+## Migrations
+
+O banco de desenvolvimento/teste é recriado do zero a cada boot, então as
+migrations existentes em `drizzle/` foram editadas **in place** (sem
+`ALTER TABLE`, `ADD COLUMN` ou backfill). O snapshot consolidado está em
+`drizzle/20261204192028_prevent_ledger_mutation/snapshot.json`; valide a
+coerência com:
+
+```bash
+npx drizzle-kit check
+# esperado: "Everything's fine"
+
+npx drizzle-kit generate
+# esperado: "No schema changes, nothing to migrate"
+```
+
+Em um ambiente de produção real, a evolução equivalente deve usar migrations
+incrementais versionadas.
+
+> Alternativa: use o `docker-compose.yml` do projeto subindo `postgres` +
+> `nestjs` (`docker compose up -d --build`) e valide os endpoints manualmente. O
+> serviço `nestjs` aplica as migrations no boot, mas não expõe o banco ao host
+> nem inclui as dependências de teste na imagem de runtime.
