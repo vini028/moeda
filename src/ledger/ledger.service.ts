@@ -1,8 +1,8 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
+import type { JournalEntryType } from '../db/schema/journal-entries.schema';
+import type { LedgerPostingType } from '../db/schema/ledger-postings.schema';
 import {
   DbExecutor,
-  JournalEntryType,
-  LedgerPostingType,
   LedgerRepository,
 } from './repository/ledger.repository';
 import {
@@ -19,6 +19,7 @@ export interface PostingLegInput {
 export interface RecordJournalEntryInput {
   description: string;
   type: JournalEntryType;
+  createdBy?: string | null;
   legs: PostingLegInput[];
 }
 
@@ -67,6 +68,7 @@ export class LedgerService {
       {
         description: input.description,
         type: input.type,
+        createdBy: input.createdBy ?? null,
       },
       executor,
     );

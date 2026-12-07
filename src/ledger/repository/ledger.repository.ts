@@ -2,25 +2,19 @@ import { Injectable } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
 import { eq } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
+import type { JournalEntryType } from '../../db/schema/journal-entries.schema';
 import { journalEntries } from '../../db/schema/journal-entries.schema';
+import type { LedgerPostingType } from '../../db/schema/ledger-postings.schema';
 import { ledgerPostings } from '../../db/schema/ledger-postings.schema';
 
 export type DbExecutor =
   | NodePgDatabase
   | Parameters<Parameters<NodePgDatabase['transaction']>[0]>[0];
 
-export type JournalEntryType =
-  | 'credit'
-  | 'debit'
-  | 'transfer'
-  | 'hold'
-  | 'release'
-  | 'capture';
-export type LedgerPostingType = 'debit' | 'credit';
-
 export interface CreateJournalEntryInput {
   description: string;
   type: JournalEntryType;
+  createdBy?: string | null;
 }
 
 export interface CreateLedgerPostingInput {
@@ -43,6 +37,7 @@ export class LedgerRepository {
       .values({
         description: data.description,
         type: data.type,
+        createdBy: data.createdBy ?? null,
       })
       .returning();
 

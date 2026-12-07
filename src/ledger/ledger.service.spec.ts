@@ -114,7 +114,7 @@ describe('LedgerService', () => {
       );
 
       expect(createJournalEntry).toHaveBeenCalledWith(
-        { description: `lançamento ${type}`, type },
+        { description: `lançamento ${type}`, type, createdBy: null },
         EXECUTOR,
       );
       expect(createPostings).toHaveBeenCalledWith(
@@ -138,6 +138,32 @@ describe('LedgerService', () => {
       expect(result.postings).toHaveLength(2);
     },
   );
+
+  it('registra o ator que originou o lançamento', async () => {
+    const { service, createJournalEntry } = buildService();
+
+    await service.recordEntry(
+      {
+        description: 'lançamento com ator',
+        type: 'transfer',
+        createdBy: '550e8400-e29b-41d4-a716-446655440000',
+        legs: [
+          { accountId: ACCOUNT_A, amount: '1.00000000', type: 'debit' },
+          { accountId: ACCOUNT_B, amount: '1.00000000', type: 'credit' },
+        ],
+      },
+      EXECUTOR,
+    );
+
+    expect(createJournalEntry).toHaveBeenCalledWith(
+      {
+        description: 'lançamento com ator',
+        type: 'transfer',
+        createdBy: '550e8400-e29b-41d4-a716-446655440000',
+      },
+      EXECUTOR,
+    );
+  });
 
   it('normaliza a escala para numeric(36,8) antes de persistir', async () => {
     const { service, createPostings } = buildService();
