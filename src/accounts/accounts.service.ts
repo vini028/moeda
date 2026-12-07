@@ -1,7 +1,5 @@
 import {
   BadRequestException,
-  ConflictException,
-  ForbiddenException,
   Injectable,
   InternalServerErrorException,
   NotFoundException,
@@ -23,10 +21,24 @@ import {
   formatScaledBigIntToDecimal,
   parseDecimalToScaledBigInt,
 } from './utils/decimal-amount.util';
+import { mapPgError } from '../common/errors/pg-error.util';
 
+/**
+ * Sign convention of the double-entry ledger:
+ *   - a `credit` posting increases the account balance (+amount);
+ *   - a `debit` posting decreases the account balance (-amount).
+ *
+ * The SYSTEM account represents net issuance and can therefore be <= 0 (it is
+ * the counterpart of user balances). ESCROW must never be negative.
+ *
+ * Global invariant across ALL accounts of a currency:
+ *   Σ(balance − locked_balance) = 0
+ * Internal accounts never lock funds, so the summed available balance of every
+ * account (USER + SYSTEM + ESCROW) is always zero.
+ */
 export interface HoldOperationDto {
   amount: string;
-  description?: string;
+  description: string;
 }
 
 @Injectable()
@@ -40,16 +52,10 @@ export class AccountsService {
     try {
       return await this.accountsRepository.create({
         userId: currentUserId,
-        currency: data.currency,
+        currency: data.currency.trim().toUpperCase(),
       });
     } catch (err: unknown) {
-      const pgErr = err as { code?: string; cause?: { code?: string } };
-      if (pgErr?.code === '23505' || pgErr?.cause?.code === '23505') {
-        throw new ConflictException(
-          'Conta já existente para este usuário e moeda',
-        );
-      }
-      throw err;
+      mapPgError(err, 'account');
     }
   }
 
@@ -62,12 +68,33 @@ export class AccountsService {
     if (!account) {
       throw new NotFoundException(`Conta ${accountId} não encontrada`);
     }
-    if (account.type !== 'USER' || account.userId !== currentUserId) {
-      throw new ForbiddenException(
-        'Você não tem permissão para acessar esta conta',
+    if (account.type !== 'USER' || !account.userId) {
+      throw new BadRequestException(
+        `Conta ${accountId} não é uma conta de usuário`,
       );
     }
+    if (account.userId !== currentUserId) {
+      // Same response as a non-existent id: avoids account enumeration.
+      throw new NotFoundException(`Conta ${accountId} não encontrada`);
+    }
     return account;
+  }
+
+  async getSystemSummary(currency: string) {
+    const systemAccount = await this.accountsRepository.findInternalAccount(
+      'SYSTEM',
+      currency,
+    );
+
+    const balance = systemAccount?.balance ?? '0.00000000';
+    return {
+      currency,
+      systemBalance: balance,
+      // Net issuance is the mirror of the SYSTEM liability balance.
+      netIssuance: formatScaledBigIntToDecimal(
+        -parseDecimalToScaledBigInt(balance),
+      ),
+    };
   }
 
   async getBalanceForUser(accountId: string, currentUserId: string) {
@@ -90,18 +117,20 @@ export class AccountsService {
   private requireActiveUserAccount(
     account: Account | undefined,
     accountId: string,
-    currentUserId: string | null,
+    options: { ownerId?: string } = {},
   ): Account {
     if (!account) {
       throw new NotFoundException(`Conta ${accountId} não encontrada`);
     }
     if (account.type !== 'USER' || !account.userId) {
-      throw new BadRequestException(`Conta ${accountId} não é uma conta de usuário`);
-    }
-    if (currentUserId !== null && account.userId !== currentUserId) {
-      throw new ForbiddenException(
-        'Você não tem permissão para operar esta conta',
+      throw new BadRequestException(
+        `Conta ${accountId} não é uma conta de usuário`,
       );
+    }
+    if (options.ownerId !== undefined && account.userId !== options.ownerId) {
+      // Reading/transferring from someone else's account looks like a missing
+      // account, preventing enumeration of foreign account ids.
+      throw new NotFoundException(`Conta ${accountId} não encontrada`);
     }
     if (account.status !== 'ACTIVE') {
       throw new BadRequestException(`Conta ${account.id} não está ativa`);
@@ -221,7 +250,6 @@ export class AccountsService {
       const account = this.requireActiveUserAccount(
         locked.get(accountId),
         accountId,
-        currentUserId,
       );
       const systemAccount = this.requireLockedAccount(locked, systemAccountId);
 
@@ -248,7 +276,8 @@ export class AccountsService {
 
       const { entry, postings } = await this.ledgerService.recordEntry(
         {
-          description: dto.description ?? `Crédito na conta ${account.id}`,
+          description: dto.description,
+          createdBy: currentUserId,
           type: 'credit',
           legs: [
             {
@@ -302,7 +331,6 @@ export class AccountsService {
       const account = this.requireActiveUserAccount(
         locked.get(accountId),
         accountId,
-        currentUserId,
       );
       const systemAccount = this.requireLockedAccount(locked, systemAccountId);
 
@@ -340,7 +368,8 @@ export class AccountsService {
 
       const { entry, postings } = await this.ledgerService.recordEntry(
         {
-          description: dto.description ?? `Débito na conta ${account.id}`,
+          description: dto.description,
+          createdBy: currentUserId,
           type: 'debit',
           legs: [
             {
@@ -396,12 +425,11 @@ export class AccountsService {
       const sourceAccount = this.requireActiveUserAccount(
         locked.get(sourceAccountId),
         sourceAccountId,
-        currentUserId,
+        { ownerId: currentUserId },
       );
       const targetAccount = this.requireActiveUserAccount(
         locked.get(dto.targetAccountId),
         dto.targetAccountId,
-        null,
       );
 
       if (sourceAccount.currency !== targetAccount.currency) {
@@ -449,6 +477,7 @@ export class AccountsService {
           description:
             dto.description ??
             `Transferência de ${sourceAccount.id} para ${targetAccount.id}`,
+          createdBy: currentUserId,
           type: 'transfer',
           legs: [
             {
@@ -504,7 +533,6 @@ export class AccountsService {
       const account = this.requireActiveUserAccount(
         locked.get(accountId),
         accountId,
-        currentUserId,
       );
       const escrowAccount = this.requireLockedAccount(locked, escrowAccountId);
 
@@ -538,8 +566,8 @@ export class AccountsService {
 
       const { entry, postings } = await this.ledgerService.recordEntry(
         {
-          description:
-            dto.description ?? `Bloqueio (hold) na conta ${account.id}`,
+          description: dto.description,
+          createdBy: currentUserId,
           type: 'hold',
           legs: [
             {
@@ -597,7 +625,6 @@ export class AccountsService {
       const account = this.requireActiveUserAccount(
         locked.get(accountId),
         accountId,
-        currentUserId,
       );
       const escrowAccount = this.requireLockedAccount(locked, escrowAccountId);
 
@@ -630,8 +657,8 @@ export class AccountsService {
 
       const { entry, postings } = await this.ledgerService.recordEntry(
         {
-          description:
-            dto.description ?? `Liberação (release) na conta ${account.id}`,
+          description: dto.description,
+          createdBy: currentUserId,
           type: 'release',
           legs: [
             {
@@ -692,7 +719,6 @@ export class AccountsService {
       const account = this.requireActiveUserAccount(
         locked.get(accountId),
         accountId,
-        currentUserId,
       );
       const escrowAccount = this.requireLockedAccount(locked, escrowAccountId);
       const systemAccount = this.requireLockedAccount(locked, systemAccountId);
@@ -738,8 +764,8 @@ export class AccountsService {
 
       const { entry, postings } = await this.ledgerService.recordEntry(
         {
-          description:
-            dto.description ?? `Captura (capture) na conta ${account.id}`,
+          description: dto.description,
+          createdBy: currentUserId,
           type: 'capture',
           legs: [
             {

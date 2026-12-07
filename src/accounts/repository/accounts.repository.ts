@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import {
   accounts,
@@ -60,22 +60,24 @@ export class AccountsRepository {
   }
 
   /**
-   * Locks every requested account with SELECT ... FOR UPDATE in deterministic
-   * UUID order, preventing deadlocks between concurrent operations that touch
-   * the same accounts in different roles (e.g. hold vs capture).
+   * Locks every requested account with a single
+   * `SELECT ... WHERE id IN (...) ORDER BY id FOR UPDATE`, so locks are always
+   * acquired in deterministic UUID order. This prevents deadlocks between
+   * concurrent operations that touch the same accounts in different roles
+   * (e.g. hold vs capture, A -> B vs B -> A transfers).
    */
   async lockAccounts(ids: string[], executor: DbExecutor = this.db) {
-    const orderedIds = [...new Set(ids)].sort();
-    const locked: Account[] = [];
-
-    for (const id of orderedIds) {
-      const account = await this.findByIdForUpdate(id, executor);
-      if (account) {
-        locked.push(account);
-      }
+    const orderedIds = [...new Set(ids)];
+    if (orderedIds.length === 0) {
+      return [];
     }
 
-    return locked;
+    return executor
+      .select()
+      .from(accounts)
+      .where(inArray(accounts.id, orderedIds))
+      .orderBy(asc(accounts.id))
+      .for('update');
   }
 
   /**
@@ -113,6 +115,19 @@ export class AccountsRepository {
       .select()
       .from(accounts)
       .where(eq(accounts.userId, userId));
+  }
+
+  async findInternalAccount(
+    type: InternalAccountType,
+    currency: string,
+    executor: DbExecutor = this.db,
+  ) {
+    const [account] = await executor
+      .select()
+      .from(accounts)
+      .where(and(eq(accounts.type, type), eq(accounts.currency, currency)));
+
+    return account ?? null;
   }
 
   async updateBalances(

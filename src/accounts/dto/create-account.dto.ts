@@ -1,13 +1,8 @@
 import { z } from 'zod';
+import { currencySchema } from '../../common/validation/field-schemas';
 
 export const createAccountSchema = z.object({
-  currency: z
-    .string()
-    .trim()
-    .min(2, 'Moeda deve ter pelo menos 2 caracteres')
-    .max(16, 'Moeda deve ter no máximo 16 caracteres')
-    .toUpperCase()
-    .default('STBC'),
+  currency: currencySchema.default('STBC'),
 });
 
 export type CreateAccountDto = z.infer<typeof createAccountSchema>;

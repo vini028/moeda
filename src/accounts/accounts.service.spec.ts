@@ -3,7 +3,6 @@ import { Test, TestingModule } from '@nestjs/testing';
 import {
   BadRequestException,
   ConflictException,
-  ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
 import { AccountsService } from './accounts.service';
@@ -38,6 +37,7 @@ describe('AccountsService', () => {
     create: jest.Mock;
     findById: jest.Mock;
     findByUserId: jest.Mock;
+    findInternalAccount: jest.Mock;
   };
   let ledgerService: {
     recordEntry: jest.Mock;
@@ -50,6 +50,7 @@ describe('AccountsService', () => {
       create: jest.fn().mockResolvedValue(account),
       findById: jest.fn().mockResolvedValue(account),
       findByUserId: jest.fn().mockResolvedValue([account]),
+      findInternalAccount: jest.fn().mockResolvedValue(null),
     };
 
     ledgerService = {
@@ -114,13 +115,13 @@ describe('AccountsService', () => {
       ).rejects.toBeInstanceOf(NotFoundException);
     });
 
-    it('throws ForbiddenException when the account belongs to another user', async () => {
+    it('hides another user\'s account with NotFoundException', async () => {
       await expect(
         service.findOneForUser(ACCOUNT_ID, OTHER_USER_ID),
-      ).rejects.toBeInstanceOf(ForbiddenException);
+      ).rejects.toBeInstanceOf(NotFoundException);
     });
 
-    it('throws ForbiddenException for an internal account', async () => {
+    it('rejects an internal account with BadRequestException', async () => {
       repository.findById.mockResolvedValueOnce({
         ...account,
         type: 'SYSTEM',
@@ -129,7 +130,40 @@ describe('AccountsService', () => {
 
       await expect(
         service.findOneForUser(ACCOUNT_ID, USER_ID),
-      ).rejects.toBeInstanceOf(ForbiddenException);
+      ).rejects.toBeInstanceOf(BadRequestException);
+    });
+  });
+
+  describe('getSystemSummary', () => {
+    it('returns the mirrored SYSTEM balance as net issuance', async () => {
+      repository.findInternalAccount.mockResolvedValueOnce({
+        ...account,
+        type: 'SYSTEM',
+        userId: null,
+        balance: '-125.50000000',
+      });
+
+      const result = await service.getSystemSummary('STBC');
+
+      expect(repository.findInternalAccount).toHaveBeenCalledWith(
+        'SYSTEM',
+        'STBC',
+      );
+      expect(result).toEqual({
+        currency: 'STBC',
+        systemBalance: '-125.50000000',
+        netIssuance: '125.50000000',
+      });
+    });
+
+    it('defaults to zero when the SYSTEM account does not exist yet', async () => {
+      const result = await service.getSystemSummary('STBC');
+
+      expect(result).toEqual({
+        currency: 'STBC',
+        systemBalance: '0.00000000',
+        netIssuance: '0.00000000',
+      });
     });
   });
 
@@ -148,10 +182,10 @@ describe('AccountsService', () => {
       });
     });
 
-    it('throws ForbiddenException when the balance is requested by another user', async () => {
+    it('throws NotFoundException when the balance is requested by another user', async () => {
       await expect(
         service.getBalanceForUser(ACCOUNT_ID, OTHER_USER_ID),
-      ).rejects.toBeInstanceOf(ForbiddenException);
+      ).rejects.toBeInstanceOf(NotFoundException);
     });
 
     it('throws NotFoundException for an unknown account UUID', async () => {
@@ -473,15 +507,18 @@ describe('AccountsService — partidas dobradas (unitário)', () => {
     ]);
 
     await expect(
-      service.debit(ACCOUNT_ID, USER_ID, { amount: '20.00000001' }),
+      service.debit(ACCOUNT_ID, USER_ID, {
+        amount: '20.00000001',
+        description: 'Débito acima do saldo',
+      }),
     ).rejects.toBeInstanceOf(BadRequestException);
 
     expect(repository.get(ACCOUNT_ID)?.balance).toBe('100.00000000');
     expect(ledger.recordEntry).not.toHaveBeenCalled();
   });
 
-  it('debit: bloqueia conta de outro usuário e conta interna', async () => {
-    const { service, ledger } = buildService([
+  it('debit: permite que um administrador debite a conta de outro usuário', async () => {
+    const { service, repository, ledger } = buildService([
       makeFakeAccount({
         id: ACCOUNT_ID,
         currency: 'STBC',
@@ -490,9 +527,33 @@ describe('AccountsService — partidas dobradas (unitário)', () => {
       }),
     ]);
 
+    const result = await service.debit(ACCOUNT_ID, USER_ID, {
+      amount: '10.00000000',
+      description: 'Débito administrativo',
+    });
+
+    expect(repository.get(ACCOUNT_ID)?.balance).toBe('90.00000000');
+    expect(result.availableBalance).toBe('90.00000000');
+    expect(ledger.recordEntry).toHaveBeenCalledTimes(1);
+  });
+
+  it('debit: rejeita conta interna com BadRequest', async () => {
+    const { service, ledger } = buildService([
+      makeFakeAccount({
+        id: ACCOUNT_ID,
+        currency: 'STBC',
+        balance: '100.00000000',
+        type: 'SYSTEM',
+        userId: null,
+      }),
+    ]);
+
     await expect(
-      service.debit(ACCOUNT_ID, USER_ID, { amount: '10.00000000' }),
-    ).rejects.toBeInstanceOf(ForbiddenException);
+      service.debit(ACCOUNT_ID, USER_ID, {
+        amount: '10.00000000',
+        description: 'Débito em conta interna',
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
     expect(ledger.recordEntry).not.toHaveBeenCalled();
   });
 
@@ -615,6 +676,7 @@ describe('AccountsService — partidas dobradas (unitário)', () => {
 
     const result = await service.release(ACCOUNT_ID, USER_ID, {
       amount: '10.00000000',
+      description: 'Liberação de teste',
     });
 
     expect(repository.get(ACCOUNT_ID)?.balance).toBe('100.00000000');
@@ -651,7 +713,10 @@ describe('AccountsService — partidas dobradas (unitário)', () => {
     ]);
 
     await expect(
-      service.release(ACCOUNT_ID, USER_ID, { amount: '5.00000001' }),
+      service.release(ACCOUNT_ID, USER_ID, {
+        amount: '5.00000001',
+        description: 'Liberação acima do bloqueado',
+      }),
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(ledger.recordEntry).not.toHaveBeenCalled();
   });
@@ -674,6 +739,7 @@ describe('AccountsService — partidas dobradas (unitário)', () => {
 
     const result = await service.capture(ACCOUNT_ID, USER_ID, {
       amount: '10.00000000',
+      description: 'Captura de teste',
     });
 
     const system = repository.getInternal('SYSTEM', 'STBC');
@@ -712,17 +778,20 @@ describe('AccountsService — partidas dobradas (unitário)', () => {
     ]);
 
     await expect(
-      service.capture(ACCOUNT_ID, USER_ID, { amount: '5.00000001' }),
+      service.capture(ACCOUNT_ID, USER_ID, {
+        amount: '5.00000001',
+        description: 'Captura acima do bloqueado',
+      }),
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(ledger.recordEntry).not.toHaveBeenCalled();
   });
 
   it.each([
-    ['credit', (service: AccountsService) => service.credit(ACCOUNT_ID, USER_ID, { amount: '0' })],
-    ['debit', (service: AccountsService) => service.debit(ACCOUNT_ID, USER_ID, { amount: '0' })],
-    ['hold', (service: AccountsService) => service.hold(ACCOUNT_ID, USER_ID, { amount: '0' })],
-    ['release', (service: AccountsService) => service.release(ACCOUNT_ID, USER_ID, { amount: '0' })],
-    ['capture', (service: AccountsService) => service.capture(ACCOUNT_ID, USER_ID, { amount: '0' })],
+    ['credit', (service: AccountsService) => service.credit(ACCOUNT_ID, USER_ID, { amount: '0', description: 'zero' })],
+    ['debit', (service: AccountsService) => service.debit(ACCOUNT_ID, USER_ID, { amount: '0', description: 'zero' })],
+    ['hold', (service: AccountsService) => service.hold(ACCOUNT_ID, USER_ID, { amount: '0', description: 'zero' })],
+    ['release', (service: AccountsService) => service.release(ACCOUNT_ID, USER_ID, { amount: '0', description: 'zero' })],
+    ['capture', (service: AccountsService) => service.capture(ACCOUNT_ID, USER_ID, { amount: '0', description: 'zero' })],
   ])('%s: rejeita valor não positivo antes de abrir transação', async (_name, run) => {
     const { service, ledger } = buildService([
       makeFakeAccount({
@@ -750,7 +819,10 @@ describe('AccountsService — partidas dobradas (unitário)', () => {
     ledger.recordEntry.mockRejectedValueOnce(new Error('ledger indisponível'));
 
     await expect(
-      service.credit(ACCOUNT_ID, USER_ID, { amount: '50.00000000' }),
+      service.credit(ACCOUNT_ID, USER_ID, {
+        amount: '50.00000000',
+        description: 'Crédito com rollback',
+      }),
     ).rejects.toThrow('ledger indisponível');
 
     expect(repository.get(ACCOUNT_ID)?.balance).toBe('100.00000000');
@@ -769,8 +841,14 @@ describe('AccountsService — concorrência (Promise.all)', () => {
     ]);
 
     const results = await Promise.allSettled([
-      service.debit(ACCOUNT_ID, USER_ID, { amount: '70.00000000' }),
-      service.debit(ACCOUNT_ID, USER_ID, { amount: '70.00000000' }),
+      service.debit(ACCOUNT_ID, USER_ID, {
+        amount: '70.00000000',
+        description: 'Débito concorrente A',
+      }),
+      service.debit(ACCOUNT_ID, USER_ID, {
+        amount: '70.00000000',
+        description: 'Débito concorrente B',
+      }),
     ]);
 
     expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
@@ -819,9 +897,13 @@ describe('AccountsService — concorrência (Promise.all)', () => {
       }),
     ]);
 
-    const hold = service.hold(ACCOUNT_ID, USER_ID, { amount: '40.00000000' });
+    const hold = service.hold(ACCOUNT_ID, USER_ID, {
+      amount: '40.00000000',
+      description: 'Bloqueio concorrente A',
+    });
     const secondHold = service.hold(ACCOUNT_ID, USER_ID, {
       amount: '80.00000000',
+      description: 'Bloqueio concorrente B',
     });
 
     const results = await Promise.allSettled([hold, secondHold]);

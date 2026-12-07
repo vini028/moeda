@@ -2,13 +2,21 @@ import { Module } from '@nestjs/common';
 import { AccountsController } from './accounts.controller';
 import { AccountsService } from './accounts.service';
 import { AccountsRepository } from './repository/accounts.repository';
-import { AuthModule } from '../auth/auth.module';
+import { UsersModule } from '../users/users.module';
+import { JwtConfigModule } from '../guard/jwt-config.module';
+import { JwtAuthGuard } from '../guard/jwt-auth.guard';
+import { RolesGuard } from '../guard/roles.guard';
 import { LedgerModule } from '../ledger/ledger.module';
 
 @Module({
-  imports: [AuthModule, LedgerModule],
+  imports: [UsersModule, JwtConfigModule, LedgerModule],
   controllers: [AccountsController],
-  providers: [AccountsRepository, AccountsService],
+  providers: [
+    AccountsRepository,
+    AccountsService,
+    JwtAuthGuard,
+    RolesGuard,
+  ],
   exports: [AccountsRepository, AccountsService],
 })
 export class AccountsModule {}
