@@ -2,6 +2,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { JwtService } from '@nestjs/jwt';
 import {
   ConflictException,
+  ForbiddenException,
   UnauthorizedException,
 } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
@@ -18,17 +19,22 @@ jest.mock('bcrypt', () => ({
 
 const USER_ID = '550e8400-e29b-41d4-a716-446655440000';
 const OTHER_USER_ID = '6ba7b810-9dad-11d1-80b4-00c04fd430c8';
+const PASSWORD_HASH = '$2b$10$dummyhashforusertest';
 
 const publicUser = {
   id: USER_ID,
   name: 'John Doe',
   email: 'john@example.com',
+  role: 'client' as const,
+  status: 'ACTIVE' as const,
   createdAt: new Date('2026-01-01T00:00:00.000Z'),
 };
 
 const userWithHash = {
   ...publicUser,
-  passwordHash: '$2b$10$dummyhashforusertest',
+  passwordHash: PASSWORD_HASH,
+  deletionScheduledAt: null,
+  deletedAt: null,
 };
 
 describe('AuthService', () => {
@@ -42,10 +48,10 @@ describe('AuthService', () => {
   beforeEach(async () => {
     jest.clearAllMocks();
 
-    (bcrypt.hash as jest.Mock).mockResolvedValue('$2b$10$dummyhashforusertest');
+    (bcrypt.hash as jest.Mock).mockResolvedValue(PASSWORD_HASH);
     (bcrypt.compare as jest.Mock).mockImplementation(
       async (password: string, hash: string) =>
-        password === 'password123' && hash === userWithHash.passwordHash,
+        password === 'password123' && hash === PASSWORD_HASH,
     );
 
     usersRepository = {
@@ -69,7 +75,7 @@ describe('AuthService', () => {
   });
 
   describe('register', () => {
-    it('registers a user, hashes the password and returns an access token', async () => {
+    it('registers a client, hashes the password and returns an access token', async () => {
       const result = await service.register({
         name: 'John Doe',
         email: 'john@example.com',
@@ -82,9 +88,9 @@ describe('AuthService', () => {
       expect(payload).toEqual({
         name: 'John Doe',
         email: 'john@example.com',
-        passwordHash: '$2b$10$dummyhashforusertest',
+        passwordHash: PASSWORD_HASH,
+        role: 'client',
       });
-      // Never persist the plain-text password.
       expect(payload).not.toHaveProperty('password');
 
       expect(result.user).toEqual(publicUser);
@@ -93,6 +99,7 @@ describe('AuthService', () => {
       expect(jwtService.signAsync).toHaveBeenCalledWith({
         sub: USER_ID,
         email: 'john@example.com',
+        role: 'client',
       });
     });
 
@@ -141,7 +148,7 @@ describe('AuthService', () => {
   });
 
   describe('login', () => {
-    it('logs in with valid credentials and emits a JWT with the UUID subject', async () => {
+    it('logs in with valid credentials and emits a JWT with id and role', async () => {
       const result = await service.login({
         email: 'john@example.com',
         password: 'password123',
@@ -154,16 +161,23 @@ describe('AuthService', () => {
         'password123',
         userWithHash.passwordHash,
       );
-      expect(result.user).toEqual(publicUser);
+      expect(result.user).toMatchObject({
+        id: USER_ID,
+        name: 'John Doe',
+        email: 'john@example.com',
+        role: 'client',
+        status: 'ACTIVE',
+      });
       expect(result.user).not.toHaveProperty('passwordHash');
       expect(result.accessToken).toBe('test-access-token');
       expect(jwtService.signAsync).toHaveBeenCalledWith({
         sub: USER_ID,
         email: 'john@example.com',
+        role: 'client',
       });
     });
 
-    it('throws UnauthorizedException when the e-mail does not exist', async () => {
+    it('runs a dummy bcrypt compare and returns 401 when the e-mail does not exist', async () => {
       usersRepository.findByEmailWithHash.mockResolvedValueOnce(null);
 
       await expect(
@@ -172,6 +186,12 @@ describe('AuthService', () => {
           password: 'password123',
         }),
       ).rejects.toBeInstanceOf(UnauthorizedException);
+
+      expect(bcrypt.compare).toHaveBeenCalledTimes(1);
+      const [, hash] = (bcrypt.compare as jest.Mock).mock.calls[0];
+      expect(hash).not.toBe(userWithHash.passwordHash);
+      expect(typeof hash).toBe('string');
+      expect(jwtService.signAsync).not.toHaveBeenCalled();
     });
 
     it('throws UnauthorizedException when the password is invalid', async () => {
@@ -183,22 +203,41 @@ describe('AuthService', () => {
       ).rejects.toBeInstanceOf(UnauthorizedException);
     });
 
-    it('never issues a token when the user is not found', async () => {
-      usersRepository.findByEmailWithHash.mockResolvedValueOnce(null);
+    it.each([
+      ['DISABLED', 'Conta desativada. Entre em contato com o administrador.'],
+      [
+        'PENDING_DELETION',
+        'Conta agendada para exclusão. Reative a conta para continuar.',
+      ],
+      ['DELETED', 'Conta removida.'],
+    ] as const)(
+      'throws ForbiddenException when the user status is %s',
+      async (status, message) => {
+        usersRepository.findByEmailWithHash.mockResolvedValueOnce({
+          ...userWithHash,
+          status,
+        });
 
-      await expect(
-        service.login({ email: 'ghost@example.com', password: 'password123' }),
-      ).rejects.toBeInstanceOf(UnauthorizedException);
-
-      expect(jwtService.signAsync).not.toHaveBeenCalled();
-    });
+        await expect(
+          service.login({ email: 'john@example.com', password: 'password123' }),
+        ).rejects.toMatchObject({
+          constructor: ForbiddenException,
+          message,
+        });
+        expect(jwtService.signAsync).not.toHaveBeenCalled();
+      },
+    );
 
     it('preserves the UUID id of a different user in the signed token', async () => {
       usersRepository.findByEmailWithHash.mockResolvedValueOnce({
         id: OTHER_USER_ID,
         name: 'Other User',
         email: 'other@example.com',
-        passwordHash: '$2b$10$dummyhashforusertest',
+        role: 'admin',
+        status: 'ACTIVE',
+        passwordHash: PASSWORD_HASH,
+        deletionScheduledAt: null,
+        deletedAt: null,
         createdAt: new Date(),
       });
 
@@ -211,6 +250,7 @@ describe('AuthService', () => {
       expect(jwtService.signAsync).toHaveBeenCalledWith({
         sub: OTHER_USER_ID,
         email: 'other@example.com',
+        role: 'admin',
       });
     });
   });

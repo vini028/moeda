@@ -1,8 +1,12 @@
 import { z } from 'zod';
+import {
+  emailSchema,
+  requiredPasswordSchema,
+} from '../../common/validation/field-schemas';
 
 export const loginSchema = z.object({
-  email: z.string().trim().email('E-mail inválido').toLowerCase(),
-  password: z.string().min(1, 'Senha é obrigatória'),
+  email: emailSchema,
+  password: requiredPasswordSchema,
 });
 
 export type LoginDto = z.infer<typeof loginSchema>;
