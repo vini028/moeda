@@ -2,6 +2,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { AppModule } from '../src/app.module';
+import { expectLedgerConsistent } from './helpers/ledger-consistency';
 
 const runRealDbConcurrency = process.env.E2E_USE_REAL_DB === 'true';
 
@@ -50,8 +51,26 @@ const runRealDbConcurrency = process.env.E2E_USE_REAL_DB === 'true';
       return accessToken;
     }
 
+    async function loginAdmin() {
+      const loginRes = await request(server)
+        .post('/auth/login')
+        .send({
+          email: process.env.ADMIN_EMAIL,
+          password: process.env.ADMIN_PASSWORD,
+        });
+
+      if (!loginRes.body?.accessToken) {
+        throw new Error(
+          'Não foi possível autenticar o administrador. Recrie o banco de teste para semear o admin.',
+        );
+      }
+
+      return loginRes.body.accessToken as string;
+    }
+
     async function createAccountWithCredit(
       token: string,
+      adminToken: string,
       initialCredit: string,
       currency = 'STBC',
     ) {
@@ -65,7 +84,7 @@ const runRealDbConcurrency = process.env.E2E_USE_REAL_DB === 'true';
 
       await request(server)
         .post(`/accounts/${accountId}/credit`)
-        .set('Authorization', `Bearer ${token}`)
+        .set('Authorization', `Bearer ${adminToken}`)
         .send({
           amount: initialCredit,
           description: 'Saldo inicial de teste E2E',
@@ -78,16 +97,21 @@ const runRealDbConcurrency = process.env.E2E_USE_REAL_DB === 'true';
     it('deve aprovar apenas 1 de 2 débitos simultâneos que excedem o saldo total (100.00000000 vs 2x 70.00000000)', async () => {
       const suffix = `${Date.now()}-${Math.floor(Math.random() * 100000)}`;
       const token = await registerAndLogin(`debit-conc-${suffix}@exemplo.com`);
-      const accountId = await createAccountWithCredit(token, '100.00000000');
+      const adminToken = await loginAdmin();
+      const accountId = await createAccountWithCredit(
+        token,
+        adminToken,
+        '100.00000000',
+      );
 
       const [res1, res2] = await Promise.all([
         request(server)
           .post(`/accounts/${accountId}/debit`)
-          .set('Authorization', `Bearer ${token}`)
+          .set('Authorization', `Bearer ${adminToken}`)
           .send({ amount: '70.00000000', description: 'Débito concorrente 1' }),
         request(server)
           .post(`/accounts/${accountId}/debit`)
-          .set('Authorization', `Bearer ${token}`)
+          .set('Authorization', `Bearer ${adminToken}`)
           .send({ amount: '70.00000000', description: 'Débito concorrente 2' }),
       ]);
 
@@ -99,21 +123,25 @@ const runRealDbConcurrency = process.env.E2E_USE_REAL_DB === 'true';
         .set('Authorization', `Bearer ${token}`)
         .expect(200);
 
-      expect(Number(balanceRes.body.balance)).toBe(30);
+      expect(balanceRes.body.balance).toBe('30.00000000');
+      await expectLedgerConsistent(app, 'STBC');
     });
 
     it('deve executar transferências cruzadas simultâneas (A -> B e B -> A) entre dois usuários na mesma moeda (STBC)', async () => {
       const suffix = `${Date.now()}-${Math.floor(Math.random() * 100000)}`;
       const tokenA = await registerAndLogin(`xfer-a-${suffix}@exemplo.com`);
       const tokenB = await registerAndLogin(`xfer-b-${suffix}@exemplo.com`);
+      const adminToken = await loginAdmin();
 
       const accountA = await createAccountWithCredit(
         tokenA,
+        adminToken,
         '100.00000000',
         'STBC',
       );
       const accountB = await createAccountWithCredit(
         tokenB,
+        adminToken,
         '100.00000000',
         'STBC',
       );
@@ -152,8 +180,9 @@ const runRealDbConcurrency = process.env.E2E_USE_REAL_DB === 'true';
           .expect(200),
       ]);
 
-      expect(Number(balA.body.balance)).toBe(85);
-      expect(Number(balB.body.balance)).toBe(115);
+      expect(balA.body.balance).toBe('85.00000000');
+      expect(balB.body.balance).toBe('115.00000000');
+      await expectLedgerConsistent(app, 'STBC');
     });
   },
 );
