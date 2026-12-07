@@ -6,6 +6,653 @@
   "prevIds": [
     "16b4f7c2-a3c9-41f0-b2b0-2a7bb94acc70"
   ],
-  "footprints": [],
-  "deltas": []
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "journal_entries",
+        "created_by"
+      ],
+      "writes": [
+        "s|col|public.journal_entries.created_by",
+        "n|col|public.journal_entries.created_by",
+        "e|col|public.journal_entries.created_by"
+      ],
+      "reads": [
+        "n|tbl|public.journal_entries",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "users",
+        "role"
+      ],
+      "writes": [
+        "s|col|public.users.role",
+        "n|col|public.users.role",
+        "e|col|public.users.role"
+      ],
+      "reads": [
+        "n|tbl|public.users",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "users",
+        "status"
+      ],
+      "writes": [
+        "s|col|public.users.status",
+        "n|col|public.users.status",
+        "e|col|public.users.status"
+      ],
+      "reads": [
+        "n|tbl|public.users",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "users",
+        "deletion_scheduled_at"
+      ],
+      "writes": [
+        "s|col|public.users.deletion_scheduled_at",
+        "n|col|public.users.deletion_scheduled_at",
+        "e|col|public.users.deletion_scheduled_at"
+      ],
+      "reads": [
+        "n|tbl|public.users",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "users",
+        "deleted_at"
+      ],
+      "writes": [
+        "s|col|public.users.deleted_at",
+        "n|col|public.users.deleted_at",
+        "e|col|public.users.deleted_at"
+      ],
+      "reads": [
+        "n|tbl|public.users",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "alter_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "users",
+        "created_at"
+      ],
+      "writes": [
+        "s|colprop|public.users.created_at.type",
+        "s|colprop|public.users.created_at.default"
+      ],
+      "reads": [
+        "n|tbl|public.users",
+        "n|sch|public",
+        "n|col|public.users.created_at"
+      ],
+      "sqlHash": "b6078d89aa1555e1"
+    },
+    {
+      "statementType": "alter_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "accounts",
+        "created_at"
+      ],
+      "writes": [
+        "s|colprop|public.accounts.created_at.type",
+        "s|colprop|public.accounts.created_at.default"
+      ],
+      "reads": [
+        "n|tbl|public.accounts",
+        "n|sch|public",
+        "n|col|public.accounts.created_at"
+      ],
+      "sqlHash": "37e8d64cdec7d6df"
+    },
+    {
+      "statementType": "alter_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "accounts",
+        "updated_at"
+      ],
+      "writes": [
+        "s|colprop|public.accounts.updated_at.type",
+        "s|colprop|public.accounts.updated_at.default"
+      ],
+      "reads": [
+        "n|tbl|public.accounts",
+        "n|sch|public",
+        "n|col|public.accounts.updated_at"
+      ],
+      "sqlHash": "f29b1c9f55dfb292"
+    },
+    {
+      "statementType": "alter_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "journal_entries",
+        "created_at"
+      ],
+      "writes": [
+        "s|colprop|public.journal_entries.created_at.type",
+        "s|colprop|public.journal_entries.created_at.default"
+      ],
+      "reads": [
+        "n|tbl|public.journal_entries",
+        "n|sch|public",
+        "n|col|public.journal_entries.created_at"
+      ],
+      "sqlHash": "3f98ef9bdea399b2"
+    },
+    {
+      "statementType": "alter_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "ledger_postings",
+        "created_at"
+      ],
+      "writes": [
+        "s|colprop|public.ledger_postings.created_at.type",
+        "s|colprop|public.ledger_postings.created_at.default"
+      ],
+      "reads": [
+        "n|tbl|public.ledger_postings",
+        "n|sch|public",
+        "n|col|public.ledger_postings.created_at"
+      ],
+      "sqlHash": "3ea5c89f03f0e357"
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "journal_entries"
+      ],
+      "writes": [
+        "s|fk|public.journal_entries.journal_entries_created_by_users_id_fkey",
+        "n|fk|public.journal_entries.journal_entries_created_by_users_id_fkey",
+        "e|fk|public.journal_entries.journal_entries_created_by_users_id_fkey",
+        "n|con|public.journal_entries.journal_entries_created_by_users_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.journal_entries",
+        "n|sch|public",
+        "n|tbl|public.users",
+        "n|sch|public",
+        "n|col|public.journal_entries.created_by",
+        "n|col|public.users.id",
+        "e|uniqueness|public.users.id"
+      ]
+    },
+    {
+      "statementType": "add_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "accounts"
+      ],
+      "writes": [
+        "s|ck|public.accounts.accounts_status_check",
+        "n|ck|public.accounts.accounts_status_check",
+        "e|ck|public.accounts.accounts_status_check",
+        "n|con|public.accounts.accounts_status_check"
+      ],
+      "reads": [
+        "n|tbl|public.accounts",
+        "n|sch|public",
+        "n|col|public.accounts.status"
+      ]
+    },
+    {
+      "statementType": "add_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "accounts"
+      ],
+      "writes": [
+        "s|ck|public.accounts.accounts_currency_check",
+        "n|ck|public.accounts.accounts_currency_check",
+        "e|ck|public.accounts.accounts_currency_check",
+        "n|con|public.accounts.accounts_currency_check"
+      ],
+      "reads": [
+        "n|tbl|public.accounts",
+        "n|sch|public",
+        "n|col|public.accounts.currency"
+      ]
+    },
+    {
+      "statementType": "add_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "accounts"
+      ],
+      "writes": [
+        "s|ck|public.accounts.accounts_locked_balance_non_negative_check",
+        "n|ck|public.accounts.accounts_locked_balance_non_negative_check",
+        "e|ck|public.accounts.accounts_locked_balance_non_negative_check",
+        "n|con|public.accounts.accounts_locked_balance_non_negative_check"
+      ],
+      "reads": [
+        "n|tbl|public.accounts",
+        "n|sch|public",
+        "n|col|public.accounts.locked_balance"
+      ]
+    },
+    {
+      "statementType": "add_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "accounts"
+      ],
+      "writes": [
+        "s|ck|public.accounts.accounts_user_balance_non_negative_check",
+        "n|ck|public.accounts.accounts_user_balance_non_negative_check",
+        "e|ck|public.accounts.accounts_user_balance_non_negative_check",
+        "n|con|public.accounts.accounts_user_balance_non_negative_check"
+      ],
+      "reads": [
+        "n|tbl|public.accounts",
+        "n|sch|public",
+        "n|col|public.accounts.type",
+        "n|col|public.accounts.balance"
+      ]
+    },
+    {
+      "statementType": "add_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "accounts"
+      ],
+      "writes": [
+        "s|ck|public.accounts.accounts_user_locked_within_balance_check",
+        "n|ck|public.accounts.accounts_user_locked_within_balance_check",
+        "e|ck|public.accounts.accounts_user_locked_within_balance_check",
+        "n|con|public.accounts.accounts_user_locked_within_balance_check"
+      ],
+      "reads": [
+        "n|tbl|public.accounts",
+        "n|sch|public",
+        "n|col|public.accounts.type",
+        "n|col|public.accounts.locked_balance",
+        "n|col|public.accounts.balance"
+      ]
+    },
+    {
+      "statementType": "add_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "accounts"
+      ],
+      "writes": [
+        "s|ck|public.accounts.accounts_escrow_balance_non_negative_check",
+        "n|ck|public.accounts.accounts_escrow_balance_non_negative_check",
+        "e|ck|public.accounts.accounts_escrow_balance_non_negative_check",
+        "n|con|public.accounts.accounts_escrow_balance_non_negative_check"
+      ],
+      "reads": [
+        "n|tbl|public.accounts",
+        "n|sch|public",
+        "n|col|public.accounts.type",
+        "n|col|public.accounts.balance"
+      ]
+    },
+    {
+      "statementType": "add_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "accounts"
+      ],
+      "writes": [
+        "s|ck|public.accounts.accounts_internal_no_locked_balance_check",
+        "n|ck|public.accounts.accounts_internal_no_locked_balance_check",
+        "e|ck|public.accounts.accounts_internal_no_locked_balance_check",
+        "n|con|public.accounts.accounts_internal_no_locked_balance_check"
+      ],
+      "reads": [
+        "n|tbl|public.accounts",
+        "n|sch|public",
+        "n|col|public.accounts.type",
+        "n|col|public.accounts.locked_balance"
+      ]
+    },
+    {
+      "statementType": "add_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "users"
+      ],
+      "writes": [
+        "s|ck|public.users.users_role_check",
+        "n|ck|public.users.users_role_check",
+        "e|ck|public.users.users_role_check",
+        "n|con|public.users.users_role_check"
+      ],
+      "reads": [
+        "n|tbl|public.users",
+        "n|sch|public",
+        "n|col|public.users.role"
+      ]
+    },
+    {
+      "statementType": "add_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "users"
+      ],
+      "writes": [
+        "s|ck|public.users.users_status_check",
+        "n|ck|public.users.users_status_check",
+        "e|ck|public.users.users_status_check",
+        "n|con|public.users.users_status_check"
+      ],
+      "reads": [
+        "n|tbl|public.users",
+        "n|sch|public",
+        "n|col|public.users.status"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "journal_entries",
+        "name": "created_by",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "users",
+        "name": "role",
+        "type": "varchar(16)",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'client'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "users",
+        "name": "status",
+        "type": "varchar(20)",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'ACTIVE'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "users",
+        "name": "deletion_scheduled_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "users",
+        "name": "deleted_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "users",
+        "name": "password_changed_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "journal_entries",
+        "name": "journal_entries_created_by_users_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "created_by"
+        ],
+        "schemaTo": "public",
+        "tableTo": "users",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "RESTRICT",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "accounts",
+        "name": "accounts_status_check",
+        "value": "\"status\" in ('ACTIVE', 'INACTIVE')",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "accounts",
+        "name": "accounts_currency_check",
+        "value": "\"currency\" ~ '^[A-Z0-9]{2,16}$'",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "accounts",
+        "name": "accounts_locked_balance_non_negative_check",
+        "value": "\"locked_balance\" >= 0",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "accounts",
+        "name": "accounts_user_balance_non_negative_check",
+        "value": "\"type\" <> 'USER' OR \"balance\" >= 0",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "accounts",
+        "name": "accounts_user_locked_within_balance_check",
+        "value": "\"type\" <> 'USER' OR \"locked_balance\" <= \"balance\"",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "accounts",
+        "name": "accounts_escrow_balance_non_negative_check",
+        "value": "\"type\" <> 'ESCROW' OR \"balance\" >= 0",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "accounts",
+        "name": "accounts_internal_no_locked_balance_check",
+        "value": "\"type\" = 'USER' OR \"locked_balance\" = 0",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "users",
+        "name": "users_role_check",
+        "value": "\"role\" in ('admin', 'client')",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "users",
+        "name": "users_status_check",
+        "value": "\"status\" in ('ACTIVE', 'DISABLED', 'PENDING_DELETION', 'DELETED')",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "users",
+        "name": "users_deletion_schedule_check",
+        "value": "(\"status\" = 'PENDING_DELETION' AND \"deletion_scheduled_at\" is not null) or (\"status\" <> 'PENDING_DELETION' AND \"deletion_scheduled_at\" is null)",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "users",
+        "name": "users_deleted_at_check",
+        "value": "(\"status\" = 'DELETED' AND \"deleted_at\" is not null) or (\"status\" <> 'DELETED' AND \"deleted_at\" is null)",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "alter",
+      "key": "columns\u0000[\"public\",\"users\",\"created_at\"]",
+      "set": {
+        "type": "timestamp with time zone"
+      }
+    },
+    {
+      "op": "alter",
+      "key": "columns\u0000[\"public\",\"accounts\",\"created_at\"]",
+      "set": {
+        "type": "timestamp with time zone"
+      }
+    },
+    {
+      "op": "alter",
+      "key": "columns\u0000[\"public\",\"accounts\",\"updated_at\"]",
+      "set": {
+        "type": "timestamp with time zone"
+      }
+    },
+    {
+      "op": "alter",
+      "key": "columns\u0000[\"public\",\"journal_entries\",\"created_at\"]",
+      "set": {
+        "type": "timestamp with time zone"
+      }
+    },
+    {
+      "op": "alter",
+      "key": "columns\u0000[\"public\",\"ledger_postings\",\"created_at\"]",
+      "set": {
+        "type": "timestamp with time zone"
+      }
+    }
+  ]
 }
