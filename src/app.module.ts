@@ -10,6 +10,10 @@ import { UsersModule } from './users/users.module';
 import { AccountsModule } from './accounts/accounts.module';
 import { AuthModule } from './auth/auth.module';
 import { LedgerModule } from './ledger/ledger.module';
+import { IdempotencyModule } from './common/idempotency/idempotency.module';
+import { ReservesModule } from './reserves/reserves.module';
+import { HoldsModule } from './holds/holds.module';
+import { IssuanceModule } from './issuance/issuance.module';
 
 @Module({
   imports: [
@@ -27,7 +31,11 @@ import { LedgerModule } from './ledger/ledger.module';
     AuthModule,
     UsersModule,
     LedgerModule,
+    IdempotencyModule,
     AccountsModule,
+    ReservesModule,
+    HoldsModule,
+    IssuanceModule,
   ],
   controllers: [AppController],
   providers: [

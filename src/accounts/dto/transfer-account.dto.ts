@@ -1,5 +1,8 @@
 import { z } from 'zod';
-import { amountSchema, optionalDescriptionSchema } from './balance-operation.dto';
+import {
+  amountSchema,
+  optionalDescriptionSchema,
+} from '../../common/validation/amount.schema';
 
 export const transferAccountSchema = z.object({
   targetAccountId: z

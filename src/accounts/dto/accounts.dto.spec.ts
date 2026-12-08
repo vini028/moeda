@@ -2,7 +2,7 @@ import { createAccountSchema } from './create-account.dto';
 import {
   amountSchema,
   requiredDescriptionSchema,
-} from './balance-operation.dto';
+} from '../../common/validation/amount.schema';
 import { transferAccountSchema } from './transfer-account.dto';
 
 describe('accounts DTO schemas', () => {
