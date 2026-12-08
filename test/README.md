@@ -9,9 +9,10 @@
 | `npm run build` | Compila a aplicação | Não |
 | `npm run lint` | Análise estática com `oxlint --type-aware` | Não |
 
-Estado atual: **14 suítes / 166 testes unitários** e **7 suítes / 113 testes
-E2E** (no modo determinístico, 110 passam e 3 ficam `skipped` além da suíte de
-imutabilidade real quando `E2E_USE_REAL_DB` não é `true`).
+Estado atual: **14 suítes / 157 testes unitários** e **11 suítes / 139 testes
+E2E**. No modo determinístico (sem `E2E_USE_REAL_DB`), 10 suítes passam e a suíte
+de imutabilidade real é `skipped`, com **136 testes passando e 3 `skipped`**.
+Contra PostgreSQL real na porta `5433`, **11/11 suítes e 139/139 testes** passam.
 
 ## Suíte E2E determinística (padrão)
 
@@ -22,10 +23,11 @@ A suíte sobe o `AppModule` real e mantém todo o pipeline HTTP sob teste:
   verdade, com recarga do usuário no banco a cada requisição);
 - `AuthService`, `UsersService`, `AccountsService` e `LedgerService` reais.
 
-Apenas a camada de banco é substituída: `UsersRepository`, `AccountsRepository`
-e `LedgerRepository` são trocados por implementações em memória em
-`test/mocks/in-memory-repositories.ts`. Assim `npm run test:e2e` roda sem
-Docker e sem PostgreSQL, de forma determinística.
+Apenas a camada de banco é substituída: `UsersRepository`, `AccountsRepository`,
+`LedgerRepository`, `LedgerAuditRepository`, `IdempotencyRepository`,
+`ReservesRepository` e `HoldsRepository` são trocados por implementações em
+memória em `test/mocks/in-memory-repositories.ts`. Assim `npm run test:e2e` roda
+sem Docker e sem PostgreSQL, de forma determinística.
 
 `test/setup-e2e.ts` injeta:
 
@@ -51,21 +53,28 @@ Nenhum segredo real do `.env` é lido ou reproduzido nos testes.
   físico.
 - `test/accounts.e2e-spec.ts` — rotas protegidas, `401` sem/inválido token,
   isolamento por `req.user.id`, `404` de conta alheia, `400` de UUID/schema,
-  criação/listagem/saldo, `403` de `client` em `credit`/`debit`/`hold`/`release`/
-  `capture` e no resumo do sistema, operações administrativas em conta de
-  terceiro, `createdBy` no lançamento, ledger de partidas dobradas
-  (`credit`, `debit`, `transfer`, `hold`, `release`, `capture`) com exatamente
-  2 pernas equilibradas, limite de saldo disponível/`lockedBalance` e descrição
-  obrigatória.
+  criação/listagem/saldo, `403` de `client` no resumo do sistema e nas rotas
+  administrativas, transferência idempotente com `createdBy` no lançamento e
+  exatamente 2 pernas equilibradas.
 - `test/accounts-concurrency.e2e-spec.ts` — concorrência real com
-  `E2E_USE_REAL_DB=true` (débitos simultâneos via admin e transferências
-  cruzadas entre usuários).
+  `E2E_USE_REAL_DB=true` (transferências simultâneas e cruzadas entre usuários).
+- `test/idempotency.e2e-spec.ts` — cabeçalho obrigatório, replay com
+  `Idempotent-Replayed: true`, `422` para chave reutilizada com payload
+  diferente e execução única sob concorrência.
+- `test/issuance.e2e-spec.ts` — `mint`/`burn`, lastro insuficiente, queima acima
+  do saldo, moeda derivada da conta e rejeição de contas internas.
+- `test/reserves.e2e-spec.ts` — depósitos/retiradas idempotentes, limite de
+  retirada pelo `availableBacking` e resumo `GET /reserves/:currency`.
+- `test/holds.e2e-spec.ts` — criação, release/capture total e parcial,
+  `lockedBalance`, `hold_id` no lançamento, hold já encerrado e saldo
+  insuficiente.
 - `test/ledger-audit.e2e-spec.ts` — rota `GET /ledger/audit/:currency`
   (`401`, `403`, `400`, estado consistente e detecção de corrupção SQL direta
-  quando `E2E_USE_REAL_DB=true`).
+  quando `E2E_USE_REAL_DB=true`, incluindo lastro e bloqueios).
 - `test/ledger-immutability.e2e-spec.ts` — triggers reais de `UPDATE`/`DELETE`/
-  `TRUNCATE`, constraint trigger diferida de lançamento balanceado e rejeição de
-  pernas em moedas diferentes.
+  `TRUNCATE` (incluindo `reserve_entries`), constraint trigger diferida de
+  lançamento balanceado, rejeição de pernas em moedas diferentes e coerência de
+  `hold_id`.
 
 ## Testes unitários
 
@@ -75,8 +84,10 @@ Além de services, guards e pipes, a suíte cobre explicitamente:
   agendamento/reativação/purga idempotente;
 - `src/users/user-deletion.scheduler.spec.ts` — job diário de purga delega ao
   service;
-- `src/accounts/accounts.service.spec.ts` — partidas dobradas, rollback,
-  concorrência, permissões administrativas e invariantes de saldo;
+- `src/accounts/accounts.service.spec.ts` — transferência com partidas dobradas,
+  rollback e invariantes de saldo/ownership;
+- `src/ledger/ledger.service.spec.ts` e `src/ledger/ledger-audit.service.spec.ts`
+  — partidas equilibradas e violações de ledger, lastro e holds;
 - `src/guard/jwt-auth.guard.spec.ts` — recarga do banco e rejeição de usuário
   `DISABLED`/`PENDING_DELETION`/`DELETED`;
 - `src/guard/roles.guard.spec.ts` — `403` para papel insuficiente;
@@ -108,6 +119,14 @@ docker run --rm -d --name moeda-e2e-postgres \
 
 Use **5433** (e não 5432) para não colidir com um PostgreSQL nativo já
 escutando na porta padrão do host.
+
+O truncate entre testes usa `SET LOCAL session_replication_role = replica`, que
+exige superusuário. Conceda o atributo ao papel de teste antes de rodar:
+
+```bash
+docker exec -u postgres moeda-e2e-postgres \
+  psql -d moeda_test -c "ALTER ROLE moeda_test SUPERUSER;"
+```
 
 Alternativa sem Docker (Windows, PostgreSQL local):
 
@@ -156,13 +175,13 @@ repositories. Antes de cada `app.init()`, ele executa:
 
 ```sql
 SET LOCAL session_replication_role = replica;
-TRUNCATE TABLE ledger_postings, journal_entries, accounts, users CASCADE;
+TRUNCATE TABLE idempotency_keys, holds, reserve_entries, reserves, ledger_postings, journal_entries, accounts, users CASCADE;
 ```
 
 `session_replication_role = replica` é necessário porque as triggers de
-imutabilidade bloqueiam `TRUNCATE` nas tabelas do ledger. O truncate acontece
-**antes** do boot, de modo que o `AdminSeedService` recria o administrador em
-seguida.
+imutabilidade bloqueiam `TRUNCATE` nas tabelas do ledger e de reservas. O
+truncate acontece **antes** do boot, de modo que o `AdminSeedService` recria o
+administrador em seguida.
 
 ### 4. Encerrar o banco descartável
 
@@ -180,9 +199,14 @@ No Windows com PostgreSQL local:
 
 O banco de desenvolvimento/teste é recriado do zero a cada boot, então as
 migrations existentes em `drizzle/` foram editadas **in place** (sem
-`ALTER TABLE`, `ADD COLUMN` ou backfill). O snapshot consolidado está em
-`drizzle/20261204192028_prevent_ledger_mutation/snapshot.json`; valide a
-coerência com:
+`ALTER TABLE`, `ADD COLUMN` ou backfill), e as tabelas novas entram em migrations
+`CREATE` separadas:
+`20261204185925_create_holds`,
+`20261204185950_create_idempotency_keys` e
+`20261204185955_create_reserves` (que também cria `reserve_entries`). As
+triggers ficam em `20261204192028_prevent_ledger_mutation`. O snapshot
+consolidado final está em
+`drizzle/20261204185955_create_reserves/snapshot.json`; valide a coerência com:
 
 ```bash
 npx drizzle-kit check

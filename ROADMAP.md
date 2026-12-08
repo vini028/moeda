@@ -1,4 +1,4 @@
-# Stabecoin — Roadmap de Aprendizagem e Implementação
+# Moeda — Roadmap de Aprendizagem e Implementação
 
 ## Visão Geral e Stack
 
@@ -67,12 +67,12 @@
 
 **Entregas da Fase 4:**
 
-- DTOs Zod para crédito, débito e transferência (`balance-operation.dto.ts` e `transfer-account.dto.ts`), com validação de decimal positivo (até 28 dígitos inteiros e 8 casas), UUID da conta de destino e descrição opcional.
+- DTOs Zod para crédito, débito e transferência (`balance-operation.dto.ts` e `transfer-account.dto.ts`), com validação de decimal positivo (até 28 dígitos inteiros e 8 casas), UUID da conta de destino e descrição opcional. *(O `balance-operation.dto.ts` e as operações de crédito/débito foram substituídos na Fase 6 por `mint`/`burn` e por `common/validation/amount.schema.ts`.)*
 - Aritmética decimal exata compatível com `numeric(36,8)`: `decimal-amount.util.ts` converte valores para `BigInt` escalonado (8 casas), evitando imprecisão de ponto flutuante em saldos e transferências.
 - `AccountsService.credit`, `debit` e `transfer` executados dentro de `db.transaction(...)`, lendo as contas com `SELECT ... FOR UPDATE` via `findByIdForUpdate()` e gravando o novo saldo com `updateBalance()` na mesma transação.
 - Transferências bloqueiam as duas contas em **ordem determinística de UUID** (`sort()`), reduzindo o risco de deadlock em operações cruzadas (A → B e B → A).
 - Bloqueio de saldo negativo em todas as operações: crédito/débito rejeitam valores não positivos, débito e transferência rejeitam saldo insuficiente, contas inativas e moedas incompatíveis; ownership é verificado na conta de origem.
-- Endpoints autenticados `POST /accounts/:id/credit`, `POST /accounts/:id/debit` e `POST /accounts/:id/transfer`.
+- Endpoints autenticados `POST /accounts/:id/credit`, `POST /accounts/:id/debit` e `POST /accounts/:id/transfer`. *(Crédito/débito foram removidos na Fase 6; a transferência permanece, agora idempotente.)*
 - Testes unitários de crédito/débito/transferência e concorrência (`accounts.service.concurrency.spec.ts`), incluindo débitos simultâneos e transferências cruzadas; testes E2E de concorrência contra PostgreSQL real (`test/accounts-concurrency.e2e-spec.ts`), com `E2E_USE_REAL_DB=true` e PostgreSQL isolado na porta `5433`.
 
 ---
@@ -150,12 +150,53 @@ deveria ser aplicado por migrations incrementais versionadas.
 
 ---
 
-## Fase 6 — Idempotência e Fluxos de Mint/Burn
+## Fase 6 — Idempotência, Lastro e Fluxos de Mint/Burn (Concluída)
 
-- [ ] Tabela `idempotency_keys`: `key` (unique), `result`, `created_at`, `expires_at`
-- [ ] Controle de reservas/lastro: garantir que cada token STBC emitido tem lastro real no PostgreSQL
-- [ ] Regras de `mint`: validar lastro, registrar no ledger, atualizar saldo da conta
-- [ ] Regras de `burn`: verificar idempotência, deduzir do saldo, liberar lastro, registrar no ledger
+Esta fase estendeu a base sem reescrever as fases anteriores. Assim como na Fase 5.1, o banco é recriado do zero no boot, então as migrations existentes foram editadas **in place** e as tabelas novas entraram em migrations `CREATE` separadas — sem `ALTER TABLE`, `ADD COLUMN` ou backfill.
+
+### Idempotência atômica
+
+- [x] Tabela `idempotency_keys` com `scope`, `key`, `request_hash`, `response_status`, `response_body`, `created_at` e `expires_at`, com unique `(scope, key)`
+- [x] `IdempotencyService.run()` executa a chave e o trabalho de negócio na **mesma transação**: sem estado "em processamento" e sem cache de falha
+- [x] Concorrência serializada pelo unique `(scope, key)`; a segunda requisição aguarda e lê a resposta gravada
+- [x] Replay devolve corpo/status originais e `Idempotent-Replayed: true`; payload diferente responde `422` com `"Idempotency-Key reutilizada com um payload diferente"`
+- [x] Cabeçalho obrigatório; ausência/formato inválido responde `400` com `"Cabeçalho Idempotency-Key obrigatório"`
+- [x] TTL de 24h e purga diária às 03:30 (`IdempotencyCleanupScheduler`)
+
+### Reservas/lastro
+
+- [x] Tabelas `reserves` (saldo por moeda) e `reserve_entries` (depósitos/retiradas auditáveis), com triggers de imutabilidade
+- [x] `POST /reserves/:currency/deposits` e `POST /reserves/:currency/withdrawals` (admin, idempotentes)
+- [x] `GET /reserves/:currency` retorna `reserveBalance`, `netIssuance` e `availableBacking`
+- [x] `netIssuance` é o espelho do passivo da conta `SYSTEM`; retirada limitada a `reserveBalance - netIssuance`
+
+### Mint/Burn
+
+- [x] `POST /issuance/mint` e `POST /issuance/burn` (admin, idempotentes), substituindo `credit`/`debit`
+- [x] Mint exige `netIssuance + valor <= reserves.balance` (`409 "Lastro insuficiente para a emissão"`)
+- [x] Burn limitado ao saldo disponível da conta e não exige lastro extra
+- [x] A moeda é sempre derivada da conta, nunca do corpo da requisição
+- [x] `journal_entries.type` ganhou `mint` e `burn`, com `reference`, `idempotency_key` e `hold_id`
+
+### Holds
+
+- [x] Tabela `holds` com `amount`, `released_amount`, `captured_amount`, `status` e `created_by`
+- [x] `POST /accounts/:id/holds`, `POST /holds/:id/release`, `POST /holds/:id/capture`, `GET /holds/:id` e `GET /accounts/:id/holds` (admin, idempotentes)
+- [x] Release/capture aceitam valor parcial e encerram o hold quando o restante chega a zero
+- [x] Todo lançamento de hold/release/capture grava `hold_id`; invariante `locked_balance = Σ(amount − released − captured)` para holds `ACTIVE`
+
+### Concorrência, auditoria e integridade
+
+- [x] Ordem global de locks: `idempotency_keys` → `reserves` → `holds` → contas por UUID crescente (`ORDER BY id FOR UPDATE`), documentada no código e no README
+- [x] Auditoria estendida com `reserve_mismatch`, `reserve_shortfall` e `locked_mismatch`, além das violações anteriores
+- [x] `CHECK` de `SYSTEM balance <= 0` e triggers de imutabilidade cobrindo `reserve_entries`
+- [x] `drizzle/20261204185925_create_holds/`, `drizzle/20261204185950_create_idempotency_keys/` e `drizzle/20261204185955_create_reserves/` criadas do zero; `drizzle-kit check` retorna “Everything's fine” e `drizzle-kit generate` retorna “No schema changes”
+
+### Configuração e borda
+
+- [x] `.env.example` e `docker-compose.yml` com defaults `moeda_*`, healthcheck no NestJS e `service_healthy` encadeado até o Nginx
+- [x] `nginx.conf` com `server_tokens off`, `client_max_body_size 1m`, `X-Forwarded-For $remote_addr` e `auth_request` nas rotas administrativas (incluindo `/issuance`, `/reserves`, `/holds` e `/ledger/audit`)
+- [x] Testes: `npm run build`, `npm run lint`, `npm test` (14 suítes / 157 testes) e `npm run test:e2e` (determinístico: 136 passam / 3 `skipped`; PostgreSQL real na 5433: 139/139)
 
 ---
 
@@ -174,6 +215,6 @@ deveria ser aplicado por migrations incrementais versionadas.
 ---
 
 **Documento gerado em:** 2026-12-03
-**Última atualização:** 2026-12-07
+**Última atualização:** 2026-12-08
 
 Este roadmap reflete fielmente o estado atual dos arquivos encontrados no repositório, marcando como concluído (`[x]`) tudo que já existe implementado e documentando as fases futuras de aprendizagem e implementação gradual.
