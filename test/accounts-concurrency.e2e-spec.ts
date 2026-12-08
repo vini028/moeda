@@ -3,6 +3,7 @@ import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { expectLedgerConsistent } from './helpers/ledger-consistency';
+import { fundAccount, idempotencyKey } from './helpers/fund-account';
 
 const runRealDbConcurrency = process.env.E2E_USE_REAL_DB === 'true';
 
@@ -82,14 +83,7 @@ const runRealDbConcurrency = process.env.E2E_USE_REAL_DB === 'true';
 
       const accountId: string = createRes.body.id;
 
-      await request(server)
-        .post(`/accounts/${accountId}/credit`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({
-          amount: initialCredit,
-          description: 'Saldo inicial de teste E2E',
-        })
-        .expect(200);
+      await fundAccount(app, adminToken, accountId, initialCredit, currency);
 
       return accountId;
     }
@@ -106,13 +100,15 @@ const runRealDbConcurrency = process.env.E2E_USE_REAL_DB === 'true';
 
       const [res1, res2] = await Promise.all([
         request(server)
-          .post(`/accounts/${accountId}/debit`)
+          .post('/issuance/burn')
           .set('Authorization', `Bearer ${adminToken}`)
-          .send({ amount: '70.00000000', description: 'Débito concorrente 1' }),
+          .set('Idempotency-Key', idempotencyKey())
+          .send({ accountId, amount: '70.00000000', description: 'Queima concorrente 1' }),
         request(server)
-          .post(`/accounts/${accountId}/debit`)
+          .post('/issuance/burn')
           .set('Authorization', `Bearer ${adminToken}`)
-          .send({ amount: '70.00000000', description: 'Débito concorrente 2' }),
+          .set('Idempotency-Key', idempotencyKey())
+          .send({ accountId, amount: '70.00000000', description: 'Queima concorrente 2' }),
       ]);
 
       const statuses = [res1.status, res2.status].sort((a, b) => a - b);
@@ -150,6 +146,7 @@ const runRealDbConcurrency = process.env.E2E_USE_REAL_DB === 'true';
         request(server)
           .post(`/accounts/${accountA}/transfer`)
           .set('Authorization', `Bearer ${tokenA}`)
+          .set('Idempotency-Key', idempotencyKey())
           .send({
             targetAccountId: accountB,
             amount: '40.00000000',
@@ -158,6 +155,7 @@ const runRealDbConcurrency = process.env.E2E_USE_REAL_DB === 'true';
         request(server)
           .post(`/accounts/${accountB}/transfer`)
           .set('Authorization', `Bearer ${tokenB}`)
+          .set('Idempotency-Key', idempotencyKey())
           .send({
             targetAccountId: accountA,
             amount: '25.00000000',

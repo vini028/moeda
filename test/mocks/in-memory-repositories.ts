@@ -16,8 +16,24 @@ import type {
 } from '../../src/ledger/repository/ledger.repository';
 import type {
   AccountAggregateRow,
+  HoldLockedRow,
   InvalidJournalEntryRow,
+  ReserveAggregateRow,
 } from '../../src/ledger/repository/ledger-audit.repository';
+import type {
+  IdempotencyKeyRow,
+  InsertIdempotencyKeyInput,
+} from '../../src/common/idempotency/idempotency.repository';
+import type {
+  InsertReserveEntryInput,
+  Reserve,
+  ReserveEntry,
+} from '../../src/reserves/repository/reserves.repository';
+import type {
+  CreateHoldInput,
+  Hold,
+  UpdateHoldInput,
+} from '../../src/holds/repository/holds.repository';
 import type {
   UserRole,
   UserStatus,
@@ -430,6 +446,9 @@ export interface InMemoryJournalEntry {
   description: string;
   type: string;
   createdBy?: string | null;
+  reference?: string | null;
+  idempotencyKey?: string | null;
+  holdId?: string | null;
   createdAt: Date;
 }
 
@@ -452,6 +471,9 @@ export class InMemoryLedgerRepository {
       description: data.description,
       type: data.type,
       createdBy: data.createdBy ?? null,
+      reference: data.reference ?? null,
+      idempotencyKey: data.idempotencyKey ?? null,
+      holdId: data.holdId ?? null,
       createdAt: new Date(),
     };
     this.journalEntries.push(entry);
@@ -485,6 +507,8 @@ export class InMemoryLedgerAuditRepository {
   constructor(
     private readonly accountsRepository: InMemoryAccountsRepository,
     private readonly ledgerRepository: InMemoryLedgerRepository,
+    private readonly reservesRepository: InMemoryReservesRepository,
+    private readonly holdsRepository: InMemoryHoldsRepository,
   ) {}
 
   async getAccountAggregates(currency: string): Promise<AccountAggregateRow[]> {
@@ -577,5 +601,269 @@ export class InMemoryLedgerAuditRepository {
     return invalid.sort((a, b) =>
       a.journalEntryId.localeCompare(b.journalEntryId),
     );
+  }
+
+  async getReserveAggregate(
+    currency: string,
+  ): Promise<ReserveAggregateRow | null> {
+    const reserve = this.reservesRepository.findReserveSync(currency);
+    if (!reserve) {
+      return null;
+    }
+
+    let deposits = 0n;
+    let withdrawals = 0n;
+    for (const entry of this.reservesRepository.entries) {
+      if (entry.currency !== currency) {
+        continue;
+      }
+      const scaled = parseDecimalToScaledBigInt(entry.amount);
+      if (entry.type === 'deposit') {
+        deposits += scaled;
+      } else {
+        withdrawals += scaled;
+      }
+    }
+
+    return {
+      currency,
+      balance: reserve.balance,
+      deposits: formatScaledBigIntToDecimal(deposits),
+      withdrawals: formatScaledBigIntToDecimal(withdrawals),
+    };
+  }
+
+  async getHoldLockedAggregates(currency: string): Promise<HoldLockedRow[]> {
+    const accountsInCurrency = this.accountsRepository.accounts
+      .filter((account) => account.currency === currency && account.type === 'USER')
+      .sort((a, b) => a.id.localeCompare(b.id));
+
+    return accountsInCurrency.map((account) => {
+      let remaining = 0n;
+      for (const hold of this.holdsRepository.holds) {
+        if (hold.accountId !== account.id || hold.status !== 'ACTIVE') {
+          continue;
+        }
+        remaining +=
+          parseDecimalToScaledBigInt(hold.amount) -
+          parseDecimalToScaledBigInt(hold.releasedAmount) -
+          parseDecimalToScaledBigInt(hold.capturedAmount);
+      }
+
+      return {
+        accountId: account.id,
+        lockedBalance: account.lockedBalance,
+        activeHoldRemaining: formatScaledBigIntToDecimal(remaining),
+      };
+    });
+  }
+}
+
+/** In-memory idempotency keys. Serialises transactions like the DB unique row. */
+export class InMemoryIdempotencyRepository {
+  readonly keys = new Map<string, IdempotencyKeyRow>();
+  private tail: Promise<void> = Promise.resolve();
+
+  private static scopeKey(scope: string, key: string): string {
+    return `${scope}\u0000${key}`;
+  }
+
+  async transaction<T>(
+    callback: (executor: InMemoryIdempotencyRepository) => Promise<T>,
+  ): Promise<T> {
+    let release!: () => void;
+    const current = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const previous = this.tail;
+    this.tail = previous.then(() => current);
+    await previous;
+
+    const snapshot = new Map(
+      [...this.keys.entries()].map(([id, row]) => [id, { ...row }]),
+    );
+
+    try {
+      return await callback(this);
+    } catch (error) {
+      this.keys.clear();
+      for (const [id, row] of snapshot) {
+        this.keys.set(id, row);
+      }
+      throw error;
+    } finally {
+      release();
+    }
+  }
+
+  async deleteExpired(scope: string, key: string, now: Date): Promise<void> {
+    const id = InMemoryIdempotencyRepository.scopeKey(scope, key);
+    const row = this.keys.get(id);
+    if (row && row.expiresAt.getTime() <= now.getTime()) {
+      this.keys.delete(id);
+    }
+  }
+
+  async insertIfAbsent(
+    input: InsertIdempotencyKeyInput,
+  ): Promise<IdempotencyKeyRow | null> {
+    const id = InMemoryIdempotencyRepository.scopeKey(input.scope, input.key);
+    if (this.keys.has(id)) {
+      return null;
+    }
+    const row: IdempotencyKeyRow = {
+      id: randomUUID(),
+      scope: input.scope,
+      key: input.key,
+      requestHash: input.requestHash,
+      responseStatus: null,
+      responseBody: null,
+      createdAt: new Date(),
+      expiresAt: input.expiresAt,
+    };
+    this.keys.set(id, row);
+    return { ...row };
+  }
+
+  async findForUpdate(
+    scope: string,
+    key: string,
+  ): Promise<IdempotencyKeyRow | null> {
+    const id = InMemoryIdempotencyRepository.scopeKey(scope, key);
+    const row = this.keys.get(id);
+    return row ? { ...row } : null;
+  }
+
+  async complete(id: string, status: number, body: unknown): Promise<void> {
+    for (const [key, row] of this.keys.entries()) {
+      if (row.id === id) {
+        this.keys.set(key, { ...row, responseStatus: status, responseBody: body });
+        return;
+      }
+    }
+  }
+
+  async purgeExpired(now: Date): Promise<number> {
+    let removed = 0;
+    for (const [id, row] of this.keys.entries()) {
+      if (row.expiresAt.getTime() <= now.getTime()) {
+        this.keys.delete(id);
+        removed += 1;
+      }
+    }
+    return removed;
+  }
+}
+
+/** In-memory reserves with immutable entries. */
+export class InMemoryReservesRepository {
+  readonly reserves = new Map<string, Reserve>();
+  readonly entries: ReserveEntry[] = [];
+
+  findReserveSync(currency: string): Reserve | null {
+    return this.reserves.get(currency) ?? null;
+  }
+
+  async lockReserve(currency: string): Promise<Reserve> {
+    let reserve = this.reserves.get(currency);
+    if (!reserve) {
+      reserve = {
+        currency,
+        balance: '0.00000000',
+        updatedAt: new Date(),
+      };
+      this.reserves.set(currency, reserve);
+    }
+    return { ...reserve };
+  }
+
+  async findReserve(currency: string): Promise<Reserve | null> {
+    const reserve = this.reserves.get(currency);
+    return reserve ? { ...reserve } : null;
+  }
+
+  async updateBalance(currency: string, balance: string): Promise<Reserve> {
+    const reserve = this.reserves.get(currency);
+    if (!reserve) {
+      throw new Error(`Reserva ${currency} não encontrada`);
+    }
+    reserve.balance = balance;
+    reserve.updatedAt = new Date();
+    return { ...reserve };
+  }
+
+  async insertEntry(input: InsertReserveEntryInput): Promise<ReserveEntry> {
+    const entry: ReserveEntry = {
+      id: randomUUID(),
+      currency: input.currency,
+      type: input.type,
+      amount: input.amount,
+      reference: input.reference ?? null,
+      description: input.description,
+      createdBy: input.createdBy,
+      idempotencyKey: input.idempotencyKey ?? null,
+      createdAt: new Date(),
+    };
+    this.entries.push(entry);
+    return entry;
+  }
+
+  async findEntries(currency: string): Promise<ReserveEntry[]> {
+    return this.entries.filter((entry) => entry.currency === currency);
+  }
+}
+
+/** In-memory holds with the same lifecycle rules as the SQL schema. */
+export class InMemoryHoldsRepository {
+  readonly holds: Hold[] = [];
+
+  async create(input: CreateHoldInput): Promise<Hold> {
+    const now = new Date();
+    const hold: Hold = {
+      id: randomUUID(),
+      accountId: input.accountId,
+      amount: input.amount,
+      releasedAmount: '0.00000000',
+      capturedAmount: '0.00000000',
+      status: 'ACTIVE',
+      reference: input.reference ?? null,
+      description: input.description,
+      createdBy: input.createdBy,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.holds.push(hold);
+    return { ...hold };
+  }
+
+  async findById(id: string): Promise<Hold | null> {
+    const hold = this.holds.find((candidate) => candidate.id === id);
+    return hold ? { ...hold } : null;
+  }
+
+  async findByIdForUpdate(id: string): Promise<Hold | null> {
+    return this.findById(id);
+  }
+
+  async update(id: string, input: UpdateHoldInput): Promise<Hold> {
+    const hold = this.holds.find((candidate) => candidate.id === id);
+    if (!hold) {
+      throw new Error(`Hold ${id} não encontrado`);
+    }
+    hold.releasedAmount = input.releasedAmount;
+    hold.capturedAmount = input.capturedAmount;
+    hold.status = input.status;
+    hold.updatedAt = new Date();
+    return { ...hold };
+  }
+
+  async findByAccountId(accountId: string): Promise<Hold[]> {
+    return this.holds
+      .filter((hold) => hold.accountId === accountId)
+      .sort(
+        (a, b) =>
+          a.createdAt.getTime() - b.createdAt.getTime() ||
+          a.id.localeCompare(b.id),
+      );
   }
 }

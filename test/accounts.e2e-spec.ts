@@ -4,6 +4,11 @@ import { createTestApp, TestAppContext } from './mocks/test-app';
 import { MISSING_ID } from './mocks/in-memory-repositories';
 import { UsersRepository } from '../src/users/repository/users.repository';
 import { expectLedgerConsistent } from './helpers/ledger-consistency';
+import {
+  fundAccount,
+  idempotencyKey,
+  issuance,
+} from './helpers/fund-account';
 
 const password = 'password123';
 const adminEmail = 'admin@moeda.test';
@@ -66,17 +71,30 @@ describe('Accounts (e2e)', () => {
     return response.body as Record<string, any>;
   }
 
-  function adminMint(
+  function holdRequest(
     token: string,
     accountId: string,
-    operation: 'credit' | 'debit' | 'hold' | 'release' | 'capture',
     amount: string,
-    description = `Operação ${operation} E2E`,
+    description = 'Bloqueio E2E',
   ) {
     return request(app.getHttpServer())
-      .post(`/accounts/${accountId}/${operation}`)
+      .post(`/accounts/${accountId}/holds`)
       .set('Authorization', `Bearer ${token}`)
+      .set('Idempotency-Key', idempotencyKey())
       .send({ amount, description });
+  }
+
+  function settleHold(
+    token: string,
+    holdId: string,
+    operation: 'release' | 'capture',
+    amount: string,
+  ) {
+    return request(app.getHttpServer())
+      .post(`/holds/${holdId}/${operation}`)
+      .set('Authorization', `Bearer ${token}`)
+      .set('Idempotency-Key', idempotencyKey())
+      .send({ amount });
   }
 
   function expectBalancedPostings(
@@ -99,12 +117,15 @@ describe('Accounts (e2e)', () => {
       { method: 'get', path: `/accounts/${MISSING_ID}` },
       { method: 'get', path: `/accounts/${MISSING_ID}/balance` },
       { method: 'get', path: '/accounts/system/STBC/summary' },
-      { method: 'post', path: `/accounts/${MISSING_ID}/credit` },
-      { method: 'post', path: `/accounts/${MISSING_ID}/debit` },
       { method: 'post', path: `/accounts/${MISSING_ID}/transfer` },
-      { method: 'post', path: `/accounts/${MISSING_ID}/hold` },
-      { method: 'post', path: `/accounts/${MISSING_ID}/release` },
-      { method: 'post', path: `/accounts/${MISSING_ID}/capture` },
+      { method: 'post', path: '/issuance/mint' },
+      { method: 'post', path: '/issuance/burn' },
+      { method: 'post', path: '/reserves/STBC/deposits' },
+      { method: 'post', path: '/reserves/STBC/withdrawals' },
+      { method: 'get', path: `/accounts/${MISSING_ID}/holds` },
+      { method: 'post', path: `/accounts/${MISSING_ID}/holds` },
+      { method: 'post', path: `/holds/${MISSING_ID}/release` },
+      { method: 'post', path: `/holds/${MISSING_ID}/capture` },
     ] as const;
 
     it.each(protectedRequests)(
@@ -319,17 +340,37 @@ describe('Accounts (e2e)', () => {
   });
 
   describe('authorization of administrative operations', () => {
-    it.each(['credit', 'debit', 'hold', 'release', 'capture'] as const)(
-      'returns 403 when a client calls %s',
+    it.each(['mint', 'burn'] as const)(
+      'returns 403 when a client calls issuance %s',
       async (operation) => {
         const user = await register('User A', 'a@example.com');
         const account = await createAccount(user.token);
 
-        await adminMint(user.token, account.id, operation, '10.00000000').expect(
-          403,
-        );
+        await issuance(app, user.token, operation, {
+          accountId: account.id,
+          amount: '10.00000000',
+          description: 'Tentativa de cliente',
+        }).expect(403);
       },
     );
+
+    it('returns 403 when a client deposits reserve backing', async () => {
+      const user = await register('User A', 'a@example.com');
+
+      await request(app.getHttpServer())
+        .post('/reserves/STBC/deposits')
+        .set('Authorization', `Bearer ${user.token}`)
+        .set('Idempotency-Key', idempotencyKey())
+        .send({ amount: '10.00000000', description: 'Aporte de cliente' })
+        .expect(403);
+    });
+
+    it('returns 403 when a client creates a hold', async () => {
+      const user = await register('User A', 'a@example.com');
+      const account = await createAccount(user.token);
+
+      await holdRequest(user.token, account.id, '10.00000000').expect(403);
+    });
 
     it('returns 403 when a client reads the system summary', async () => {
       const user = await register('User A', 'a@example.com');
@@ -340,23 +381,27 @@ describe('Accounts (e2e)', () => {
         .expect(403);
     });
 
-    it('allows an admin to mine coins into a third-party account', async () => {
+    it('allows an admin to mint coins into a third-party account', async () => {
       const user = await register('User A', 'a@example.com');
       const account = await createAccount(user.token);
       const admin = await loginAdmin();
 
-      const response = await adminMint(
+      const response = await fundAccount(
+        app,
         admin,
         account.id,
-        'credit',
         '100.00000000',
-      ).expect(200);
+      );
 
-      expect(response.body.account.balance).toBe('100.00000000');
+      const minted = response as {
+        account: { balance: string };
+        journalEntry: { createdBy: string };
+      };
+      expect(minted.account.balance).toBe('100.00000000');
       const adminUser = await app
         .get(UsersRepository)
         .findByEmailWithHash(adminEmail);
-      expect(response.body.journalEntry.createdBy).toBe(adminUser?.id);
+      expect(minted.journalEntry.createdBy).toBe(adminUser?.id);
     });
 
     it('returns the system summary to an admin', async () => {
@@ -364,7 +409,7 @@ describe('Accounts (e2e)', () => {
       const account = await createAccount(user.token);
       const admin = await loginAdmin();
 
-      await adminMint(admin, account.id, 'credit', '100.00000000').expect(200);
+      await fundAccount(app, admin, account.id, '100.00000000');
 
       const response = await request(app.getHttpServer())
         .get('/accounts/system/STBC/summary')
@@ -387,66 +432,63 @@ describe('Accounts (e2e)', () => {
       return { user, account, admin };
     }
 
-    it('credit posts a balanced system debit / user credit entry', async () => {
+    it('mint posts a balanced system debit / user credit entry', async () => {
       const { account, admin } = await setupOwnedAccount();
 
-      const response = await adminMint(
+      const body = (await fundAccount(
+        app,
         admin,
         account.id,
-        'credit',
         '100.00000000',
-        'Crédito E2E',
-      ).expect(200);
+      )) as {
+        account: { balance: string };
+        availableBacking: string;
+        journalEntry: { type: string };
+        postings: Array<{ amount: string; type: string }>;
+      };
 
-      expect(response.body.account.balance).toBe('100.00000000');
-      expect(response.body.availableBalance).toBe('100.00000000');
-      expect(response.body.journalEntry.type).toBe('credit');
-      expect(response.body.postings).toHaveLength(2);
-      expectBalancedPostings(response.body.postings, '100.00000000');
+      expect(body.account.balance).toBe('100.00000000');
+      expect(body.journalEntry.type).toBe('mint');
+      expect(body.postings).toHaveLength(2);
+      expectBalancedPostings(body.postings, '100.00000000');
       await expectLedgerConsistent(app);
     });
 
-    it('requires a meaningful description for credit', async () => {
+    it('requires a meaningful description for mint', async () => {
       const { account, admin } = await setupOwnedAccount();
 
-      await request(app.getHttpServer())
-        .post(`/accounts/${account.id}/credit`)
-        .set('Authorization', `Bearer ${admin}`)
-        .send({ amount: '10.00000000' })
-        .expect(400);
+      await issuance(app, admin, 'mint', {
+        accountId: account.id,
+        amount: '10.00000000',
+      }).expect(400);
 
-      await request(app.getHttpServer())
-        .post(`/accounts/${account.id}/credit`)
-        .set('Authorization', `Bearer ${admin}`)
-        .send({ amount: '10.00000000', description: 'ab' })
-        .expect(400);
+      await issuance(app, admin, 'mint', {
+        accountId: account.id,
+        amount: '10.00000000',
+        description: 'ab',
+      }).expect(400);
     });
 
-    it('debit posts a balanced user debit / system credit entry and blocks overdraft', async () => {
+    it('burns coins, posting a balanced user debit / system credit entry and blocking overdraft', async () => {
       const { account, admin } = await setupOwnedAccount();
 
-      await adminMint(admin, account.id, 'credit', '100.00000000').expect(200);
+      await fundAccount(app, admin, account.id, '100.00000000');
 
-      const response = await adminMint(
-        admin,
-        account.id,
-        'debit',
-        '25.00000000',
-        'Débito E2E',
-      ).expect(200);
+      const response = await issuance(app, admin, 'burn', {
+        accountId: account.id,
+        amount: '25.00000000',
+        description: 'Queima E2E',
+      }).expect(200);
 
       expect(response.body.account.balance).toBe('75.00000000');
-      expect(response.body.availableBalance).toBe('75.00000000');
-      expect(response.body.journalEntry.type).toBe('debit');
+      expect(response.body.journalEntry.type).toBe('burn');
       expectBalancedPostings(response.body.postings, '25.00000000');
 
-      await adminMint(
-        admin,
-        account.id,
-        'debit',
-        '75.00000001',
-        'Débito acima do saldo',
-      ).expect(400);
+      await issuance(app, admin, 'burn', {
+        accountId: account.id,
+        amount: '75.00000001',
+        description: 'Queima acima do saldo',
+      }).expect(400);
       await expectLedgerConsistent(app);
     });
 
@@ -457,11 +499,12 @@ describe('Accounts (e2e)', () => {
       const accountB = await createAccount(userB.token);
       const admin = await loginAdmin();
 
-      await adminMint(admin, accountA.id, 'credit', '100.00000000').expect(200);
+      await fundAccount(app, admin, accountA.id, '100.00000000');
 
       const response = await request(app.getHttpServer())
         .post(`/accounts/${accountA.id}/transfer`)
         .set('Authorization', `Bearer ${userA.token}`)
+        .set('Idempotency-Key', idempotencyKey())
         .send({
           targetAccountId: accountB.id,
           amount: '40.00000000',
@@ -482,11 +525,12 @@ describe('Accounts (e2e)', () => {
       const accountA = await createAccount(userA.token);
       const accountB = await createAccount(userB.token);
       const admin = await loginAdmin();
-      await adminMint(admin, accountB.id, 'credit', '50.00000000').expect(200);
+      await fundAccount(app, admin, accountB.id, '50.00000000');
 
       await request(app.getHttpServer())
         .post(`/accounts/${accountB.id}/transfer`)
         .set('Authorization', `Bearer ${userA.token}`)
+        .set('Idempotency-Key', idempotencyKey())
         .send({ targetAccountId: accountA.id, amount: '10.00000000' })
         .expect(404);
     });
@@ -496,12 +540,11 @@ describe('Accounts (e2e)', () => {
         'escrow@example.com',
       );
 
-      await adminMint(admin, account.id, 'credit', '100.00000000').expect(200);
+      await fundAccount(app, admin, account.id, '100.00000000');
 
-      const hold = await adminMint(
+      const hold = await holdRequest(
         admin,
         account.id,
-        'hold',
         '30.00000000',
       ).expect(200);
 
@@ -511,9 +554,9 @@ describe('Accounts (e2e)', () => {
       expect(hold.body.journalEntry.type).toBe('hold');
       expectBalancedPostings(hold.body.postings, '30.00000000');
 
-      const release = await adminMint(
+      const release = await settleHold(
         admin,
-        account.id,
+        hold.body.holdId,
         'release',
         '10.00000000',
       ).expect(200);
@@ -524,9 +567,9 @@ describe('Accounts (e2e)', () => {
       expect(release.body.journalEntry.type).toBe('release');
       expectBalancedPostings(release.body.postings, '10.00000000');
 
-      const capture = await adminMint(
+      const capture = await settleHold(
         admin,
-        account.id,
+        hold.body.holdId,
         'capture',
         '5.00000000',
       ).expect(200);
@@ -551,37 +594,29 @@ describe('Accounts (e2e)', () => {
     it('rejects hold/release/capture above the available or locked balance', async () => {
       const { account, admin } = await setupOwnedAccount('limits@example.com');
 
-      await adminMint(admin, account.id, 'credit', '50.00000000').expect(200);
+      await fundAccount(app, admin, account.id, '50.00000000');
 
-      await adminMint(
+      await holdRequest(admin, account.id, '50.00000001').expect(400);
+
+      const hold = await holdRequest(admin, account.id, '20.00000000').expect(
+        200,
+      );
+
+      await settleHold(
         admin,
-        account.id,
-        'hold',
-        '50.00000001',
-        'Bloqueio acima do saldo',
-      ).expect(400);
-
-      await adminMint(admin, account.id, 'hold', '20.00000000').expect(200);
-
-      await adminMint(
-        admin,
-        account.id,
+        hold.body.holdId,
         'release',
         '20.00000001',
-        'Liberação acima do bloqueado',
       ).expect(400);
 
-      await adminMint(
+      await settleHold(
         admin,
-        account.id,
+        hold.body.holdId,
         'capture',
         '20.00000001',
-        'Captura acima do bloqueado',
       ).expect(400);
 
-      await adminMint(admin, account.id, 'hold', '0', 'Bloqueio zero').expect(
-        400,
-      );
+      await holdRequest(admin, account.id, '0').expect(400);
     });
   });
 });

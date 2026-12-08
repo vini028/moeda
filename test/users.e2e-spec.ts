@@ -6,6 +6,7 @@ import { UsersService } from '../src/users/users.service';
 import { UsersRepository } from '../src/users/repository/users.repository';
 import { AccountsRepository } from '../src/accounts/repository/accounts.repository';
 import { expectLedgerConsistent } from './helpers/ledger-consistency';
+import { fundAccount } from './helpers/fund-account';
 
 const password = 'password123';
 const adminEmail = 'admin@moeda.test';
@@ -429,11 +430,7 @@ describe('Users (e2e)', () => {
         .send({ currency: 'STBC' })
         .expect(201);
 
-      await request(app.getHttpServer())
-        .post(`/accounts/${account.body.id}/credit`)
-        .set('Authorization', `Bearer ${admin}`)
-        .send({ amount: '10.00000000', description: 'Crédito antes da exclusão' })
-        .expect(200);
+      await fundAccount(app, admin, account.body.id, '10.00000000');
 
       await request(app.getHttpServer())
         .post('/users/me/deletion')

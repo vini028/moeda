@@ -2,6 +2,7 @@ import { INestApplication } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import request from 'supertest';
 import { createTestApp, TestAppContext } from './mocks/test-app';
+import { fundAccount } from './helpers/fund-account';
 
 const password = 'password123';
 const adminEmail = 'admin@moeda.test';
@@ -74,11 +75,7 @@ describe('Ledger Audit (e2e)', () => {
       const account = await createAccount(client.token, 'STBC');
       const adminToken = await loginAdmin();
 
-      await request(app.getHttpServer())
-        .post(`/accounts/${account.id}/credit`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ amount: '25.50000000', description: 'Crédito inicial audit' })
-        .expect(200);
+      await fundAccount(app, adminToken, account.id, '25.50000000');
 
       const response = await request(app.getHttpServer())
         .get('/ledger/audit/stbc')
@@ -110,14 +107,7 @@ describe('Ledger Audit (e2e)', () => {
         const account = await createAccount(client.token, 'STBC');
         const adminToken = await loginAdmin();
 
-        await request(app.getHttpServer())
-          .post(`/accounts/${account.id}/credit`)
-          .set('Authorization', `Bearer ${adminToken}`)
-          .send({
-            amount: '50.00000000',
-            description: 'Crédito antes da corrupção',
-          })
-          .expect(200);
+        await fundAccount(app, adminToken, account.id, '50.00000000');
 
         const db = app.get<{
           transaction: <T>(
@@ -165,7 +155,7 @@ describe('Ledger Audit (e2e)', () => {
           await db.transaction(async (tx) => {
             await tx.execute(sql`SET LOCAL session_replication_role = replica`);
             await tx.execute(
-              sql`TRUNCATE TABLE ledger_postings, journal_entries, accounts, users CASCADE`,
+              sql`TRUNCATE TABLE idempotency_keys, holds, reserve_entries, reserves, ledger_postings, journal_entries, accounts, users CASCADE`,
             );
           });
         }
