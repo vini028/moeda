@@ -100,6 +100,12 @@ export const accounts = pgTable(
       'accounts_internal_no_locked_balance_check',
       sql`${table.type} = ${sqlQuoted(USER_ACCOUNT_TYPE)} OR ${table.lockedBalance} = 0`,
     ),
+    // SYSTEM represents net issuance and can never hold a positive balance:
+    // every mint leaves it negative and every burn moves it towards zero.
+    check(
+      'accounts_system_balance_non_positive_check',
+      sql`${table.type} <> ${sqlQuoted(SYSTEM_ACCOUNT_TYPE)} OR ${table.balance} <= 0`,
+    ),
     uniqueIndex('accounts_user_currency_unique')
       .on(table.userId, table.currency)
       .where(sql`${table.type} = ${sqlQuoted(USER_ACCOUNT_TYPE)}`),

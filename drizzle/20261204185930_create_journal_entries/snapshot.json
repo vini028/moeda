@@ -2,9 +2,9 @@
   "type": "diff",
   "version": "10",
   "dialect": "postgres",
-  "id": "cb479dec-cda8-4eb7-a36c-22b3451995ec",
+  "id": "e163d2bc-e98b-492e-baf5-00a1539cd822",
   "prevIds": [
-    "4fdf3276-88e6-4b85-b22b-9f72fd376ff9"
+    "a0919660-feb7-40cf-9498-9f6f00daec77"
   ],
   "footprints": [
     {
@@ -24,6 +24,52 @@
       ],
       "reads": [
         "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "journal_entries"
+      ],
+      "writes": [
+        "s|fk|public.journal_entries.journal_entries_created_by_users_id_fkey",
+        "n|fk|public.journal_entries.journal_entries_created_by_users_id_fkey",
+        "e|fk|public.journal_entries.journal_entries_created_by_users_id_fkey",
+        "n|con|public.journal_entries.journal_entries_created_by_users_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.journal_entries",
+        "n|sch|public",
+        "n|tbl|public.users",
+        "n|sch|public",
+        "n|col|public.journal_entries.created_by",
+        "n|col|public.users.id",
+        "e|uniqueness|public.users.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "journal_entries"
+      ],
+      "writes": [
+        "s|fk|public.journal_entries.journal_entries_hold_id_holds_id_fkey",
+        "n|fk|public.journal_entries.journal_entries_hold_id_holds_id_fkey",
+        "e|fk|public.journal_entries.journal_entries_hold_id_holds_id_fkey",
+        "n|con|public.journal_entries.journal_entries_hold_id_holds_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.journal_entries",
+        "n|sch|public",
+        "n|tbl|public.holds",
+        "n|sch|public",
+        "n|col|public.journal_entries.hold_id",
+        "n|col|public.holds.id",
+        "e|uniqueness|public.holds.id"
       ]
     }
   ],
@@ -90,8 +136,72 @@
       "row": {
         "schema": "public",
         "table": "journal_entries",
+        "name": "created_by",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "journal_entries",
+        "name": "reference",
+        "type": "varchar(255)",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "journal_entries",
+        "name": "idempotency_key",
+        "type": "varchar(255)",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "journal_entries",
+        "name": "hold_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "journal_entries",
         "name": "created_at",
-        "type": "timestamp",
+        "type": "timestamp with time zone",
         "typeSchema": null,
         "notNull": true,
         "dimensions": 0,
@@ -99,6 +209,46 @@
         "generated": null,
         "identity": null,
         "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "journal_entries",
+        "name": "journal_entries_created_by_users_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "created_by"
+        ],
+        "schemaTo": "public",
+        "tableTo": "users",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "RESTRICT",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "journal_entries",
+        "name": "journal_entries_hold_id_holds_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "hold_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "holds",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "RESTRICT",
+        "entityType": "fks"
       }
     },
     {
@@ -120,7 +270,17 @@
         "schema": "public",
         "table": "journal_entries",
         "name": "journal_entries_type_check",
-        "value": "\"type\" in ('credit', 'debit', 'transfer', 'hold', 'release', 'capture')",
+        "value": "\"type\" in ('mint', 'burn', 'transfer', 'hold', 'release', 'capture')",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "journal_entries",
+        "name": "journal_entries_hold_consistency_check",
+        "value": "((\"type\" in ('hold', 'release', 'capture') and \"hold_id\" is not null) or (\"type\" not in ('hold', 'release', 'capture') and \"hold_id\" is null))",
         "entityType": "checks"
       }
     }

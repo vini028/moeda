@@ -2,9 +2,9 @@
   "type": "diff",
   "version": "10",
   "dialect": "postgres",
-  "id": "16b4f7c2-a3c9-41f0-b2b0-2a7bb94acc70",
+  "id": "5b69a65d-41dd-4a76-bb0f-396ee59caba2",
   "prevIds": [
-    "cb479dec-cda8-4eb7-a36c-22b3451995ec"
+    "e163d2bc-e98b-492e-baf5-00a1539cd822"
   ],
   "footprints": [
     {
@@ -169,7 +169,7 @@
         "schema": "public",
         "table": "ledger_postings",
         "name": "created_at",
-        "type": "timestamp",
+        "type": "timestamp with time zone",
         "typeSchema": null,
         "notNull": true,
         "dimensions": 0,

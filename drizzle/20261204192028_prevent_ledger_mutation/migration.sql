@@ -10,6 +10,9 @@ FOR EACH ROW EXECUTE FUNCTION "prevent_ledger_mutation"();--> statement-breakpoi
 CREATE TRIGGER "ledger_postings_immutable"
 BEFORE UPDATE OR DELETE ON "ledger_postings"
 FOR EACH ROW EXECUTE FUNCTION "prevent_ledger_mutation"();--> statement-breakpoint
+CREATE TRIGGER "reserve_entries_immutable"
+BEFORE UPDATE OR DELETE ON "reserve_entries"
+FOR EACH ROW EXECUTE FUNCTION "prevent_ledger_mutation"();--> statement-breakpoint
 CREATE FUNCTION "prevent_ledger_truncate"()
 RETURNS trigger AS $$
 BEGIN
@@ -21,6 +24,9 @@ BEFORE TRUNCATE ON "journal_entries"
 FOR EACH STATEMENT EXECUTE FUNCTION "prevent_ledger_truncate"();--> statement-breakpoint
 CREATE TRIGGER "ledger_postings_no_truncate"
 BEFORE TRUNCATE ON "ledger_postings"
+FOR EACH STATEMENT EXECUTE FUNCTION "prevent_ledger_truncate"();--> statement-breakpoint
+CREATE TRIGGER "reserve_entries_no_truncate"
+BEFORE TRUNCATE ON "reserve_entries"
 FOR EACH STATEMENT EXECUTE FUNCTION "prevent_ledger_truncate"();--> statement-breakpoint
 CREATE FUNCTION "assert_journal_entry_balanced"()
 RETURNS trigger AS $$

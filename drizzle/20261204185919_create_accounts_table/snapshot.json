@@ -2,9 +2,9 @@
   "type": "diff",
   "version": "10",
   "dialect": "postgres",
-  "id": "4fdf3276-88e6-4b85-b22b-9f72fd376ff9",
+  "id": "29cbd368-7848-40fe-bbb7-6fb21d30f02a",
   "prevIds": [
-    "6bca5e89-b869-4c8f-b40b-3d1b53ba495a"
+    "b461ef1e-a6e2-4602-8951-22fa5a2d1468"
   ],
   "footprints": [
     {
@@ -220,7 +220,7 @@
         "schema": "public",
         "table": "accounts",
         "name": "created_at",
-        "type": "timestamp",
+        "type": "timestamp with time zone",
         "typeSchema": null,
         "notNull": true,
         "dimensions": 0,
@@ -236,7 +236,7 @@
         "schema": "public",
         "table": "accounts",
         "name": "updated_at",
-        "type": "timestamp",
+        "type": "timestamp with time zone",
         "typeSchema": null,
         "notNull": true,
         "dimensions": 0,
@@ -354,8 +354,88 @@
       "row": {
         "schema": "public",
         "table": "accounts",
+        "name": "accounts_status_check",
+        "value": "\"status\" in ('ACTIVE', 'INACTIVE')",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "accounts",
+        "name": "accounts_currency_check",
+        "value": "\"currency\" ~ '^[A-Z0-9]{2,16}$'",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "accounts",
         "name": "accounts_owner_check",
         "value": "(\"type\" = 'USER' AND \"user_id\" is not null) or (\"type\" <> 'USER' AND \"user_id\" is null)",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "accounts",
+        "name": "accounts_locked_balance_non_negative_check",
+        "value": "\"locked_balance\" >= 0",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "accounts",
+        "name": "accounts_user_balance_non_negative_check",
+        "value": "\"type\" <> 'USER' OR \"balance\" >= 0",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "accounts",
+        "name": "accounts_user_locked_within_balance_check",
+        "value": "\"type\" <> 'USER' OR \"locked_balance\" <= \"balance\"",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "accounts",
+        "name": "accounts_escrow_balance_non_negative_check",
+        "value": "\"type\" <> 'ESCROW' OR \"balance\" >= 0",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "accounts",
+        "name": "accounts_internal_no_locked_balance_check",
+        "value": "\"type\" = 'USER' OR \"locked_balance\" = 0",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "accounts",
+        "name": "accounts_system_balance_non_positive_check",
+        "value": "\"type\" <> 'SYSTEM' OR \"balance\" <= 0",
         "entityType": "checks"
       }
     }

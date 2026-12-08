@@ -2,7 +2,7 @@
   "type": "base",
   "version": "10",
   "dialect": "postgres",
-  "id": "6bca5e89-b869-4c8f-b40b-3d1b53ba495a",
+  "id": "b461ef1e-a6e2-4602-8951-22fa5a2d1468",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -90,8 +90,73 @@
     {
       "schema": "public",
       "table": "users",
+      "name": "password_changed_at",
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "now()",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "users",
+      "name": "role",
+      "type": "varchar(16)",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "'client'",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "users",
+      "name": "status",
+      "type": "varchar(20)",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "'ACTIVE'",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "users",
+      "name": "deletion_scheduled_at",
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "users",
+      "name": "deleted_at",
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "users",
       "name": "created_at",
-      "type": "timestamp",
+      "type": "timestamp with time zone",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
@@ -120,6 +185,34 @@
       ],
       "nullsNotDistinct": false,
       "entityType": "uniques"
+    },
+    {
+      "schema": "public",
+      "table": "users",
+      "name": "users_role_check",
+      "value": "\"role\" in ('admin', 'client')",
+      "entityType": "checks"
+    },
+    {
+      "schema": "public",
+      "table": "users",
+      "name": "users_status_check",
+      "value": "\"status\" in ('ACTIVE', 'DISABLED', 'PENDING_DELETION', 'DELETED')",
+      "entityType": "checks"
+    },
+    {
+      "schema": "public",
+      "table": "users",
+      "name": "users_deletion_schedule_check",
+      "value": "(\"status\" = 'PENDING_DELETION' AND \"deletion_scheduled_at\" is not null) or (\"status\" <> 'PENDING_DELETION' AND \"deletion_scheduled_at\" is null)",
+      "entityType": "checks"
+    },
+    {
+      "schema": "public",
+      "table": "users",
+      "name": "users_deleted_at_check",
+      "value": "(\"status\" = 'DELETED' AND \"deleted_at\" is not null) or (\"status\" <> 'DELETED' AND \"deleted_at\" is null)",
+      "entityType": "checks"
     }
   ]
 }

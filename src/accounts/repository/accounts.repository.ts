@@ -6,10 +6,9 @@ import {
   accounts,
   AccountType,
 } from '../../db/schema/accounts.schema';
+import { DbExecutor } from '../../db/db-executor';
 
-export type DbExecutor =
-  | NodePgDatabase
-  | Parameters<Parameters<NodePgDatabase['transaction']>[0]>[0];
+export type { DbExecutor };
 
 export type Account = typeof accounts.$inferSelect;
 export type InternalAccountType = Exclude<AccountType, 'USER'>;

@@ -16,7 +16,8 @@ CREATE TABLE "accounts" (
 	CONSTRAINT "accounts_user_balance_non_negative_check" CHECK ("type" <> 'USER' OR "balance" >= 0),
 	CONSTRAINT "accounts_user_locked_within_balance_check" CHECK ("type" <> 'USER' OR "locked_balance" <= "balance"),
 	CONSTRAINT "accounts_escrow_balance_non_negative_check" CHECK ("type" <> 'ESCROW' OR "balance" >= 0),
-	CONSTRAINT "accounts_internal_no_locked_balance_check" CHECK ("type" = 'USER' OR "locked_balance" = 0)
+	CONSTRAINT "accounts_internal_no_locked_balance_check" CHECK ("type" = 'USER' OR "locked_balance" = 0),
+	CONSTRAINT "accounts_system_balance_non_positive_check" CHECK ("type" <> 'SYSTEM' OR "balance" <= 0)
 );
 --> statement-breakpoint
 CREATE UNIQUE INDEX "accounts_user_currency_unique" ON "accounts" ("user_id","currency") WHERE "type" = 'USER';--> statement-breakpoint
