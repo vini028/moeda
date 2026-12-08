@@ -4,8 +4,10 @@ import {
 } from './ledger-audit.service';
 import type {
   AccountAggregateRow,
+  HoldLockedRow,
   InvalidJournalEntryRow,
   LedgerAuditRepository,
+  ReserveAggregateRow,
 } from './repository/ledger-audit.repository';
 import type { DbExecutor } from './repository/ledger.repository';
 
@@ -20,19 +22,32 @@ const ENTRY_3 = '77777777-7777-4777-8777-777777777777';
 function buildService(
   aggregates: AccountAggregateRow[] = [],
   invalidEntries: InvalidJournalEntryRow[] = [],
+  reserve: ReserveAggregateRow | null = {
+    currency: 'STBC',
+    balance: '1000000.00000000',
+    deposits: '1000000.00000000',
+    withdrawals: '0.00000000',
+  },
+  holdRows: HoldLockedRow[] = [],
 ) {
   const getAccountAggregates = jest.fn().mockResolvedValue(aggregates);
   const findInvalidJournalEntries = jest.fn().mockResolvedValue(invalidEntries);
+  const getReserveAggregate = jest.fn().mockResolvedValue(reserve);
+  const getHoldLockedAggregates = jest.fn().mockResolvedValue(holdRows);
 
   const repository = {
     getAccountAggregates,
     findInvalidJournalEntries,
+    getReserveAggregate,
+    getHoldLockedAggregates,
   } as unknown as LedgerAuditRepository;
 
   return {
     service: new LedgerAuditService(repository),
     getAccountAggregates,
     findInvalidJournalEntries,
+    getReserveAggregate,
+    getHoldLockedAggregates,
   };
 }
 
@@ -389,5 +404,107 @@ describe('LedgerAuditService', () => {
     expect(parsed).toEqual(result);
     expect(parsed.ok).toBe(false);
     expect(parsed.violations.length).toBeGreaterThan(0);
+  });
+
+  it('detecta reserve_mismatch quando o saldo da reserva diverge das movimentações', async () => {
+    const { service } = buildService([], [], {
+      currency: 'STBC',
+      balance: '90.00000000',
+      deposits: '100.00000000',
+      withdrawals: '0.00000000',
+    });
+
+    const result = await service.verifyInvariants('STBC');
+
+    expect(result.ok).toBe(false);
+    expect(result.violations).toContainEqual(
+      expect.objectContaining({
+        type: 'reserve_mismatch',
+        details: {
+          currency: 'STBC',
+          expected: '100.00000000',
+          actual: '90.00000000',
+        },
+      }),
+    );
+  });
+
+  it('detecta reserve_shortfall quando o lastro é inferior à emissão líquida', async () => {
+    const { service } = buildService(
+      [
+        {
+          id: SYSTEM_ACC,
+          type: 'SYSTEM',
+          balance: '-120.00000000',
+          lockedBalance: '0.00000000',
+          credits: '0.00000000',
+          debits: '120.00000000',
+        },
+      ],
+      [],
+      {
+        currency: 'STBC',
+        balance: '100.00000000',
+        deposits: '100.00000000',
+        withdrawals: '0.00000000',
+      },
+    );
+
+    const result = await service.verifyInvariants('STBC');
+
+    expect(result.ok).toBe(false);
+    expect(result.violations).toContainEqual(
+      expect.objectContaining({
+        type: 'reserve_shortfall',
+        details: {
+          currency: 'STBC',
+          reserveBalance: '100.00000000',
+          netIssuance: '120.00000000',
+        },
+      }),
+    );
+  });
+
+  it('detecta locked_mismatch quando locked_balance diverge dos holds ativos', async () => {
+    const { service } = buildService(
+      [
+        {
+          id: USER_ACC_1,
+          type: 'USER',
+          balance: '100.00000000',
+          lockedBalance: '40.00000000',
+          credits: '100.00000000',
+          debits: '0.00000000',
+        },
+      ],
+      [],
+      {
+        currency: 'STBC',
+        balance: '1000000.00000000',
+        deposits: '1000000.00000000',
+        withdrawals: '0.00000000',
+      },
+      [
+        {
+          accountId: USER_ACC_1,
+          lockedBalance: '40.00000000',
+          activeHoldRemaining: '30.00000000',
+        },
+      ],
+    );
+
+    const result = await service.verifyInvariants('STBC');
+
+    expect(result.ok).toBe(false);
+    expect(result.violations).toContainEqual(
+      expect.objectContaining({
+        type: 'locked_mismatch',
+        details: {
+          accountId: USER_ACC_1,
+          expected: '30.00000000',
+          actual: '40.00000000',
+        },
+      }),
+    );
   });
 });

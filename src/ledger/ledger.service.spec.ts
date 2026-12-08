@@ -45,7 +45,7 @@ describe('LedgerService', () => {
       service.recordEntry(
         {
           description: 'uma perna',
-          type: 'credit',
+          type: 'transfer',
           legs: [{ accountId: ACCOUNT_A, amount: '10.00000000', type: 'credit' }],
         },
         EXECUTOR,
@@ -96,7 +96,7 @@ describe('LedgerService', () => {
     expect(createPostings).not.toHaveBeenCalled();
   });
 
-  it.each(['credit', 'debit', 'transfer', 'hold', 'release', 'capture'] as const)(
+  it.each(['mint', 'burn', 'transfer', 'hold', 'release', 'capture'] as const)(
     'registra entrada %s balanceada com pelo menos 2 pernas',
     async (type) => {
       const { service, createJournalEntry, createPostings } = buildService();
@@ -114,7 +114,14 @@ describe('LedgerService', () => {
       );
 
       expect(createJournalEntry).toHaveBeenCalledWith(
-        { description: `lançamento ${type}`, type, createdBy: null },
+        {
+          description: `lançamento ${type}`,
+          type,
+          createdBy: null,
+          reference: null,
+          idempotencyKey: null,
+          holdId: null,
+        },
         EXECUTOR,
       );
       expect(createPostings).toHaveBeenCalledWith(
@@ -160,6 +167,9 @@ describe('LedgerService', () => {
         description: 'lançamento com ator',
         type: 'transfer',
         createdBy: '550e8400-e29b-41d4-a716-446655440000',
+        reference: null,
+        idempotencyKey: null,
+        holdId: null,
       },
       EXECUTOR,
     );

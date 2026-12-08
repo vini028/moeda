@@ -12,7 +12,10 @@ export type LedgerAuditViolationType =
   | 'account_mismatch'
   | 'unbalanced_entry'
   | 'insufficient_legs'
-  | 'mixed_currency';
+  | 'mixed_currency'
+  | 'reserve_mismatch'
+  | 'reserve_shortfall'
+  | 'locked_mismatch';
 
 export interface LedgerAuditViolation {
   type: LedgerAuditViolationType;
@@ -40,6 +43,7 @@ export class LedgerAuditService {
     const violations: LedgerAuditViolation[] = [];
 
     let globalNetBalance = 0n;
+    let systemBalance = 0n;
 
     for (const row of rows) {
       const balance = parseDecimalToScaledBigInt(row.balance);
@@ -49,6 +53,9 @@ export class LedgerAuditService {
       const expectedNet = credits - debits;
 
       globalNetBalance += balance - lockedBalance;
+      if (row.type === 'SYSTEM') {
+        systemBalance = balance;
+      }
 
       if (row.type === 'USER') {
         const availableBalance = balance - lockedBalance;
@@ -139,6 +146,73 @@ export class LedgerAuditService {
           details: {
             journalEntryId: entry.journalEntryId,
             currencies: entry.currencies,
+          },
+        });
+      }
+    }
+
+    // Reserve projection: balance must equal deposits − withdrawals, and the
+    // backing must never be below the outstanding net issuance.
+    const reserve = await this.auditRepository.getReserveAggregate(
+      currency,
+      executor,
+    );
+    const reserveBalance = reserve
+      ? parseDecimalToScaledBigInt(reserve.balance)
+      : 0n;
+    const netIssuance = -systemBalance;
+
+    if (reserve) {
+      const deposits = parseDecimalToScaledBigInt(reserve.deposits);
+      const withdrawals = parseDecimalToScaledBigInt(reserve.withdrawals);
+      const expectedReserve = deposits - withdrawals;
+
+      if (reserveBalance !== expectedReserve) {
+        violations.push({
+          type: 'reserve_mismatch',
+          message: `Reserva da moeda ${currency} diverge das suas movimentações`,
+          details: {
+            currency,
+            expected: formatScaledBigIntToDecimal(expectedReserve),
+            actual: formatScaledBigIntToDecimal(reserveBalance),
+          },
+        });
+      }
+    }
+
+    if (reserveBalance < netIssuance) {
+      violations.push({
+        type: 'reserve_shortfall',
+        message: `Lastro da moeda ${currency} é inferior à emissão líquida`,
+        details: {
+          currency,
+          reserveBalance: formatScaledBigIntToDecimal(reserveBalance),
+          netIssuance: formatScaledBigIntToDecimal(netIssuance),
+        },
+      });
+    }
+
+    // Hold projection: locked_balance must equal the remaining amount of every
+    // ACTIVE hold of the account.
+    const holdRows = await this.auditRepository.getHoldLockedAggregates(
+      currency,
+      executor,
+    );
+
+    for (const row of holdRows) {
+      const lockedBalance = parseDecimalToScaledBigInt(row.lockedBalance);
+      const activeHoldRemaining = parseDecimalToScaledBigInt(
+        row.activeHoldRemaining,
+      );
+
+      if (lockedBalance !== activeHoldRemaining) {
+        violations.push({
+          type: 'locked_mismatch',
+          message: `Saldo bloqueado da conta ${row.accountId} diverge dos holds ativos`,
+          details: {
+            accountId: row.accountId,
+            expected: formatScaledBigIntToDecimal(activeHoldRemaining),
+            actual: formatScaledBigIntToDecimal(lockedBalance),
           },
         });
       }

@@ -20,6 +20,9 @@ export interface RecordJournalEntryInput {
   description: string;
   type: JournalEntryType;
   createdBy?: string | null;
+  reference?: string | null;
+  idempotencyKey?: string | null;
+  holdId?: string | null;
   legs: PostingLegInput[];
 }
 
@@ -69,6 +72,9 @@ export class LedgerService {
         description: input.description,
         type: input.type,
         createdBy: input.createdBy ?? null,
+        reference: input.reference ?? null,
+        idempotencyKey: input.idempotencyKey ?? null,
+        holdId: input.holdId ?? null,
       },
       executor,
     );
