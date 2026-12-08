@@ -4,13 +4,13 @@ services:
     container_name: moeda-postgres
     restart: unless-stopped
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-stabecoin_user}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-stabecoin_pass}
-      POSTGRES_DB: ${POSTGRES_DB:-stabecoin_dev}
+      POSTGRES_USER: ${POSTGRES_USER:-moeda_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-moeda_pass}
+      POSTGRES_DB: ${POSTGRES_DB:-moeda_dev}
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-stabecoin_user} -d ${POSTGRES_DB:-stabecoin_dev}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-moeda_user} -d ${POSTGRES_DB:-moeda_dev}"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -26,12 +26,18 @@ services:
         condition: service_healthy
     environment:
       PORT: 3030
-      DATABASE_URL: postgresql://${POSTGRES_USER:-stabecoin_user}:${POSTGRES_PASSWORD:-stabecoin_pass}@postgres:5432/${POSTGRES_DB:-stabecoin_dev}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-moeda_user}:${POSTGRES_PASSWORD:-moeda_pass}@postgres:5432/${POSTGRES_DB:-moeda_dev}
       JWT_SECRET: ${JWT_SECRET}
       ADMIN_EMAIL: ${ADMIN_EMAIL:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
     expose:
       - "3030"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3030/ >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
 
   nginx:
     image: nginx:stable-alpine
@@ -39,7 +45,7 @@ services:
     restart: unless-stopped
     depends_on:
       nestjs:
-        condition: service_started
+        condition: service_healthy
     ports:
       - "${NGINX_PORT:-8080}:80"
     volumes:
