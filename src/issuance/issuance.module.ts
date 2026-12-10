@@ -5,7 +5,9 @@ import { JwtConfigModule } from '../guard/jwt-config.module';
 import { JwtAuthGuard } from '../guard/jwt-auth.guard';
 import { RolesGuard } from '../guard/roles.guard';
 import { LedgerModule } from '../ledger/ledger.module';
+import { OutboxModule } from '../outbox/outbox.module';
 import { ReservesModule } from '../reserves/reserves.module';
+import { SettlementsModule } from '../settlements/settlements.module';
 import { UsersModule } from '../users/users.module';
 import { IssuanceController } from './issuance.controller';
 import { IssuanceService } from './issuance.service';
@@ -17,6 +19,8 @@ import { IssuanceService } from './issuance.service';
     ReservesModule,
     IdempotencyModule,
     UsersModule,
+    OutboxModule,
+    SettlementsModule,
     JwtConfigModule,
   ],
   controllers: [IssuanceController],

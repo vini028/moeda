@@ -5,6 +5,7 @@ import { JwtConfigModule } from '../guard/jwt-config.module';
 import { JwtAuthGuard } from '../guard/jwt-auth.guard';
 import { RolesGuard } from '../guard/roles.guard';
 import { LedgerModule } from '../ledger/ledger.module';
+import { OutboxModule } from '../outbox/outbox.module';
 import { UsersModule } from '../users/users.module';
 import { HoldsController } from './holds.controller';
 import { HoldsService } from './holds.service';
@@ -16,6 +17,7 @@ import { HoldsRepository } from './repository/holds.repository';
     LedgerModule,
     IdempotencyModule,
     UsersModule,
+    OutboxModule,
     JwtConfigModule,
   ],
   controllers: [HoldsController],

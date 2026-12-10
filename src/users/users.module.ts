@@ -5,22 +5,21 @@ import { UsersController } from './users.controller';
 import { UsersService } from './users.service';
 import { UsersRepository } from './repository/users.repository';
 import { AdminSeedService } from './admin-seed.service';
-import { UserDeletionScheduler } from './user-deletion.scheduler';
 import { JwtConfigModule } from '../guard/jwt-config.module';
 import { JwtAuthGuard } from '../guard/jwt-auth.guard';
 import { RolesGuard } from '../guard/roles.guard';
+import { OutboxModule } from '../outbox/outbox.module';
 
 @Module({
-  imports: [DrizzleModule, JwtConfigModule],
+  imports: [DrizzleModule, JwtConfigModule, OutboxModule],
   controllers: [UsersController],
   providers: [
     UsersService,
     UsersRepository,
     AdminSeedService,
-    UserDeletionScheduler,
     JwtAuthGuard,
     RolesGuard,
   ],
-  exports: [UsersRepository],
+  exports: [UsersRepository, UsersService],
 })
 export class UsersModule {}

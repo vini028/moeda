@@ -8,16 +8,18 @@ import { JwtAuthGuard } from '../guard/jwt-auth.guard';
 import { RolesGuard } from '../guard/roles.guard';
 import { LedgerModule } from '../ledger/ledger.module';
 import { IdempotencyModule } from '../common/idempotency/idempotency.module';
+import { OutboxModule } from '../outbox/outbox.module';
 
 @Module({
-  imports: [UsersModule, JwtConfigModule, LedgerModule, IdempotencyModule],
-  controllers: [AccountsController],
-  providers: [
-    AccountsRepository,
-    AccountsService,
-    JwtAuthGuard,
-    RolesGuard,
+  imports: [
+    UsersModule,
+    JwtConfigModule,
+    LedgerModule,
+    IdempotencyModule,
+    OutboxModule,
   ],
+  controllers: [AccountsController],
+  providers: [AccountsRepository, AccountsService, JwtAuthGuard, RolesGuard],
   exports: [AccountsRepository, AccountsService],
 })
 export class AccountsModule {}

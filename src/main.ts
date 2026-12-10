@@ -10,6 +10,14 @@ async function bootstrap() {
   const databaseUrl = requireEnv('DATABASE_URL');
   requireEnv('JWT_SECRET');
 
+  // Queue infrastructure. When the deterministic in-memory driver is selected
+  // (tests, local experiments) Redis is not contacted at all.
+  if ((process.env.QUEUES_DRIVER ?? 'bullmq') === 'bullmq') {
+    requireEnv('REDIS_HOST');
+    requireEnv('REDIS_PORT');
+    requireEnv('REDIS_PASSWORD');
+  }
+
   // Run Drizzle migrations before starting the server. Learning environment:
   // the database is recreated from scratch and migrations are applied on boot.
   const db = drizzle({ connection: databaseUrl });

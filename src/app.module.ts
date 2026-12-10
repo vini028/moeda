@@ -1,6 +1,5 @@
 import { Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
-import { ScheduleModule } from '@nestjs/schedule';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
@@ -14,6 +13,12 @@ import { IdempotencyModule } from './common/idempotency/idempotency.module';
 import { ReservesModule } from './reserves/reserves.module';
 import { HoldsModule } from './holds/holds.module';
 import { IssuanceModule } from './issuance/issuance.module';
+import { OutboxRelayModule } from './outbox/outbox-relay.module';
+import { SettlementsModule } from './settlements/settlements.module';
+import { ReconciliationModule } from './reconciliation/reconciliation.module';
+import { WebhooksModule } from './webhooks/webhooks.module';
+import { NotificationsModule } from './notifications/notifications.module';
+import { MaintenanceModule } from './maintenance/maintenance.module';
 
 @Module({
   imports: [
@@ -21,7 +26,6 @@ import { IssuanceModule } from './issuance/issuance.module';
       drizzle,
       connection: process.env.DATABASE_URL!,
     }),
-    ScheduleModule.forRoot(),
     ThrottlerModule.forRoot([
       {
         ttl: 60_000,
@@ -36,6 +40,12 @@ import { IssuanceModule } from './issuance/issuance.module';
     ReservesModule,
     HoldsModule,
     IssuanceModule,
+    OutboxRelayModule,
+    SettlementsModule,
+    ReconciliationModule,
+    WebhooksModule,
+    NotificationsModule,
+    MaintenanceModule,
   ],
   controllers: [AppController],
   providers: [
