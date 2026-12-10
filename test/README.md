@@ -2,17 +2,17 @@
 
 ## Comandos
 
-| Comando | O que faz | Precisa de PostgreSQL? |
-|---|---|---|
-| `npm test` | Testes unitários (`src/**/*.spec.ts`) | Não |
-| `npm run test:e2e` | Testes E2E (`test/**/*.e2e-spec.ts`) | Não (modo determinístico) |
-| `npm run build` | Compila a aplicação | Não |
-| `npm run lint` | Análise estática com `oxlint --type-aware` | Não |
+| Comando            | O que faz                                  | Precisa de PostgreSQL?    |
+| ------------------ | ------------------------------------------ | ------------------------- |
+| `npm test`         | Testes unitários (`src/**/*.spec.ts`)      | Não                       |
+| `npm run test:e2e` | Testes E2E (`test/**/*.e2e-spec.ts`)       | Não (modo determinístico) |
+| `npm run build`    | Compila a aplicação                        | Não                       |
+| `npm run lint`     | Análise estática com `oxlint --type-aware` | Não                       |
 
-Estado atual: **14 suítes / 157 testes unitários** e **11 suítes / 139 testes
+Estado atual: **19 suítes / 204 testes unitários** e **11 suítes / 140 testes
 E2E**. No modo determinístico (sem `E2E_USE_REAL_DB`), 10 suítes passam e a suíte
-de imutabilidade real é `skipped`, com **136 testes passando e 3 `skipped`**.
-Contra PostgreSQL real na porta `5433`, **11/11 suítes e 139/139 testes** passam.
+de imutabilidade real é `skipped`, com **137 testes passando e 3 `skipped`**.
+Contra PostgreSQL real na porta `5433`, **11/11 suítes e 140/140 testes** passam.
 
 ## Suíte E2E determinística (padrão)
 
@@ -66,8 +66,8 @@ Nenhum segredo real do `.env` é lido ou reproduzido nos testes.
 - `test/reserves.e2e-spec.ts` — depósitos/retiradas idempotentes, limite de
   retirada pelo `availableBacking` e resumo `GET /reserves/:currency`.
 - `test/holds.e2e-spec.ts` — criação, release/capture total e parcial,
-  `lockedBalance`, `hold_id` no lançamento, hold já encerrado e saldo
-  insuficiente.
+  `lockedBalance`, `hold_id` no lançamento, hold já encerrado, saldo
+  insuficiente e liquidação de hold após desativação da conta.
 - `test/ledger-audit.e2e-spec.ts` — rota `GET /ledger/audit/:currency`
   (`401`, `403`, `400`, estado consistente e detecção de corrupção SQL direta
   quando `E2E_USE_REAL_DB=true`, incluindo lastro e bloqueios).
@@ -85,7 +85,17 @@ Além de services, guards e pipes, a suíte cobre explicitamente:
 - `src/users/user-deletion.scheduler.spec.ts` — job diário de purga delega ao
   service;
 - `src/accounts/accounts.service.spec.ts` — transferência com partidas dobradas,
-  rollback e invariantes de saldo/ownership;
+  rollback, invariantes de saldo/ownership e mapeamento de SQLSTATE;
+- `src/common/idempotency/canonical-json.util.spec.ts` — ordem de chaves,
+  `undefined` ignorado, arrays ordenados e equivalência de payloads;
+- `src/common/idempotency/idempotency.service.spec.ts` — primeira execução,
+  replay, payload divergente (`422`), rollback em falha, TTL e round-trip JSON;
+- `src/reserves/reserves.service.spec.ts` — depósito/retirada, limite de lastro,
+  valor não positivo, resumo e mapeamento de SQLSTATE;
+- `src/issuance/issuance.service.spec.ts` — mint/burn, lastro, saldo disponível
+  com `locked_balance`, validação da conta e mapeamento de SQLSTATE;
+- `src/holds/holds.service.spec.ts` — criação, release/capture total/parcial,
+  fechamento automático, conta `INACTIVE` e mapeamento de SQLSTATE;
 - `src/ledger/ledger.service.spec.ts` e `src/ledger/ledger-audit.service.spec.ts`
   — partidas equilibradas e violações de ledger, lastro e holds;
 - `src/guard/jwt-auth.guard.spec.ts` — recarga do banco e rejeição de usuário
@@ -131,7 +141,8 @@ docker exec -u postgres moeda-e2e-postgres \
 Alternativa sem Docker (Windows, PostgreSQL local):
 
 ```powershell
-$pg = 'C:\Program Files\PostgreSQL\18\bin'
+# Use o `bin` da sua instalação (adicione ao PATH ou ajuste $pg).
+$pg = Split-Path (Get-Command pg_ctl.exe).Source
 $dir = "$env:TEMP\moeda-pg-e2e"
 & "$pg\initdb.exe" -D $dir -U moeda_test --auth=trust --encoding=UTF8 --no-locale
 & "$pg\pg_ctl.exe" -D $dir -l "$dir\server.log" -o '"-p 5433 -c listen_addresses=127.0.0.1"' start
@@ -192,7 +203,8 @@ docker stop moeda-e2e-postgres
 No Windows com PostgreSQL local:
 
 ```powershell
-& 'C:\Program Files\PostgreSQL\18\bin\pg_ctl.exe' -D "$env:TEMP\moeda-pg-e2e" stop
+$pg = Split-Path (Get-Command pg_ctl.exe).Source
+& "$pg\pg_ctl.exe" -D "$env:TEMP\moeda-pg-e2e" stop
 ```
 
 ## Migrations
@@ -223,3 +235,40 @@ incrementais versionadas.
 > `nestjs` (`docker compose up -d --build`) e valide os endpoints manualmente. O
 > serviço `nestjs` aplica as migrations no boot, mas não expõe o banco ao host
 > nem inclui as dependências de teste na imagem de runtime.
+
+## Fase 7 — filas e Redis
+
+`test/phase7.e2e-spec.ts` roda no modo determinístico (`QUEUES_DRIVER=memory`):
+os repositórios novos são doubles em memória, o relay é dirigido por
+`ctx.outboxRelay.publishPendingBatch()` e os jobs do backend em memória são
+despachados pelos handlers reais via `ctx.drainAll()`. DNS e transporte HTTP de
+webhooks são doubles (`RecordingWebhookTransport`).
+
+### Redis descartável
+
+Para o modo real, suba também um Redis descartável na porta **6380** (sem senha
+em teste local):
+
+```bash
+docker run -d --rm --name moeda-e2e-redis -p 6380:6379 redis:7-alpine
+```
+
+### Rodar contra PostgreSQL + Redis reais
+
+Com `E2E_USE_REAL_DB=true` e `E2E_USE_REAL_REDIS=true`, os repositories não são
+sobrescritos (as migrations rodam do zero) e `QUEUES_DRIVER=bullmq` faz os
+workers reais consumirem as filas no Redis. Defina a conexão:
+
+```powershell
+$env:E2E_USE_REAL_DB = "true"
+$env:E2E_USE_REAL_REDIS = "true"
+$env:REDIS_HOST = "127.0.0.1"
+$env:REDIS_PORT = "6380"
+$env:DATABASE_URL = "postgresql://moeda_test:moeda_test@127.0.0.1:5433/moeda_test"
+npm run test:e2e
+```
+
+O spec determinístico da Fase 7 é **skipped** nesse modo porque depende dos
+doubles em memória e do backend `memory`; o modo real cobre o restante da suíte
+(inclusive o fluxo de filas assíncrono dos handlers). O transporte de webhook
+continua sendo um double para não abrir conexões externas durante os testes.

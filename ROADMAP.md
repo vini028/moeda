@@ -6,14 +6,14 @@
 
 **Papel de cada tecnologia:**
 
-| Tecnologia | Papel na Stack |
-|------------|----------------|
-| **NestJS** | Framework aplicacional principal — módulos, controllers, services, pipes de validação, injeção de dependência, pipes HTTP. Usa `@nestjs/drizzle` para integração com Drizzle ORM. |
-| **Drizzle ORM** | ORM headless-typesafe para PostgreSQL. Migrações versionadas via `drizzle-kit`. Schema definition em TypeScript sem migrations SQL manuais (embora SQLs existam como referência). |
-| **PostgreSQL** | Banco de dados relacional principal. Dados de contas, users, ledger/journal e idempotency keys. Consistência transacional garantida por ACID. |
-| **Nginx** | Proxy reverso que expõe a aplicação ao exterior pela porta `8080` no host (→ porta `80` no container), encaminhando tráfego para o container NestJS na porta `3030`. Headers de segurança (`X-Real-IP`, `X-Forwarded-For`, `X-Forwarded-Proto`). |
-| **Docker** | Containerização completa — `docker-compose.yml` orquestra PostgreSQL, NestJS e Nginx. Todos os serviços com reinicialização `unless-stopped` e healthchecks. |
-| **BullMQ** | Fila de mensageria baseada em Redis para processamento assíncrono (mint, burn, reconciliation, webhooks/notifications). Retries com backoff exponencial, jobId determinístico e padrão Outbox. |
+| Tecnologia      | Papel na Stack                                                                                                                                                                                                                                   |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **NestJS**      | Framework aplicacional principal — módulos, controllers, services, pipes de validação, injeção de dependência, pipes HTTP. Usa `@nestjs/drizzle` para integração com Drizzle ORM.                                                                |
+| **Drizzle ORM** | ORM headless-typesafe para PostgreSQL. Migrações versionadas via `drizzle-kit`. Schema definition em TypeScript sem migrations SQL manuais (embora SQLs existam como referência).                                                                |
+| **PostgreSQL**  | Banco de dados relacional principal. Dados de contas, users, ledger/journal e idempotency keys. Consistência transacional garantida por ACID.                                                                                                    |
+| **Nginx**       | Proxy reverso que expõe a aplicação ao exterior pela porta `8080` no host (→ porta `80` no container), encaminhando tráfego para o container NestJS na porta `3030`. Headers de segurança (`X-Real-IP`, `X-Forwarded-For`, `X-Forwarded-Proto`). |
+| **Docker**      | Containerização completa — `docker-compose.yml` orquestra PostgreSQL, NestJS e Nginx. Todos os serviços com reinicialização `unless-stopped` e healthchecks.                                                                                     |
+| **BullMQ**      | Fila de mensageria baseada em Redis para processamento assíncrono (mint, burn, reconciliation, webhooks/notifications). Retries com backoff exponencial, jobId determinístico e padrão Outbox.                                                   |
 
 ---
 
@@ -24,6 +24,8 @@
 - [x] Variáveis de ambiente no `.env.example` (POSTGRES_USER, POSTGRES_PASSWORD, POSTGRES_DB, POSTGRES_PORT, NGINX_PORT, JWT_SECRET, DATABASE_URL)
 - [x] Dockerfile para build da aplicação NestJS
 - [x] `nginx.conf` com headers de proxy (`X-Real-IP`, `X-Forwarded-For`, `X-Forwarded-Proto`)
+- [x] Camada de borda documentada ponta a ponta em [README — Nginx](README.md#nginx--camada-de-borda): papel, fluxo do `auth_request`, tabela de regras, rotas protegidas nas duas camadas e checklist de novas rotas
+- [x] `scripts/check-edge.sh` para verificar status esperados da borda (`401`/`403`/`2xx`, variações de path e bloqueio de `/internal/`)
 - [x] Services com `restart: unless-stopped` e healthchecks
 
 ---
@@ -51,7 +53,7 @@
 - [x] `AccountsController` com endpoints: `POST /accounts`, `GET /accounts`, `GET /accounts/:id`, `GET /accounts/:id/balance`, todos protegidos por `JwtAuthGuard`
 - [x] `AccountsService` com `create`, `findMine`, `findOneForUser` e `getBalanceForUser`; a identidade vem de `req.user.id` (nunca do body) e a listagem é escopada ao usuário autenticado
 - [x] **Validação de DTOs com Zod** (`ZodValidationPipe` nos controllers de `auth`, `users` e `accounts`), tratamento de duplicidade (`ConflictException` para violação `23505`), `ParseUUIDPipe` nos parâmetros de rota
-- [x] **Verificação de *ownership* da conta** (`ForbiddenException` quando `account.userId !== currentUserId`), com `404` para conta inexistente
+- [x] **Verificação de _ownership_ da conta** (`ForbiddenException` quando `account.userId !== currentUserId`), com `404` para conta inexistente
 - [x] Testes automatizados passando: `npm run build`, `npm run lint`, `npm test` e `npm run test:e2e` (determinístico e contra PostgreSQL real)
 - [x] Suíte E2E determinística sem PostgreSQL por padrão: sobe o `AppModule` real (controllers, pipes, guards, JWT e services) e substitui apenas `UsersRepository`/`AccountsRepository`/`LedgerRepository` por doubles em memória; `E2E_USE_REAL_DB=true` permite rodar contra um PostgreSQL real
 - [x] **Resolvida na Fase 5.1:** `/users` passou a exigir autenticação, com `GET /users` restrito a `admin`, leitura/edição do próprio usuário para `client` e alteração de status apenas por `admin`
@@ -61,18 +63,18 @@
 ## Fase 4 — Transações Atômicas e Concorrência (Concluída)
 
 - [x] `db.transaction(...)` do Drizzle para agrupar operações críticas de crédito/débito
-- [x] `SELECT ... FOR UPDATE` nas linhas de `accounts` para impedir *race conditions* e saldos negativos
+- [x] `SELECT ... FOR UPDATE` nas linhas de `accounts` para impedir _race conditions_ e saldos negativos
 - [x] Bloqueio de saldo negativo em crédito, débito e transferências — regra de negócio aplicada no service
 - [x] Cobertura de testes para cenários de concorrência (múltiplas requisições simultâneas)
 
 **Entregas da Fase 4:**
 
-- DTOs Zod para crédito, débito e transferência (`balance-operation.dto.ts` e `transfer-account.dto.ts`), com validação de decimal positivo (até 28 dígitos inteiros e 8 casas), UUID da conta de destino e descrição opcional. *(O `balance-operation.dto.ts` e as operações de crédito/débito foram substituídos na Fase 6 por `mint`/`burn` e por `common/validation/amount.schema.ts`.)*
+- DTOs Zod para crédito, débito e transferência (`balance-operation.dto.ts` e `transfer-account.dto.ts`), com validação de decimal positivo (até 28 dígitos inteiros e 8 casas), UUID da conta de destino e descrição opcional. _(O `balance-operation.dto.ts` e as operações de crédito/débito foram substituídos na Fase 6 por `mint`/`burn` e por `common/validation/amount.schema.ts`.)_
 - Aritmética decimal exata compatível com `numeric(36,8)`: `decimal-amount.util.ts` converte valores para `BigInt` escalonado (8 casas), evitando imprecisão de ponto flutuante em saldos e transferências.
 - `AccountsService.credit`, `debit` e `transfer` executados dentro de `db.transaction(...)`, lendo as contas com `SELECT ... FOR UPDATE` via `findByIdForUpdate()` e gravando o novo saldo com `updateBalance()` na mesma transação.
 - Transferências bloqueiam as duas contas em **ordem determinística de UUID** (`sort()`), reduzindo o risco de deadlock em operações cruzadas (A → B e B → A).
 - Bloqueio de saldo negativo em todas as operações: crédito/débito rejeitam valores não positivos, débito e transferência rejeitam saldo insuficiente, contas inativas e moedas incompatíveis; ownership é verificado na conta de origem.
-- Endpoints autenticados `POST /accounts/:id/credit`, `POST /accounts/:id/debit` e `POST /accounts/:id/transfer`. *(Crédito/débito foram removidos na Fase 6; a transferência permanece, agora idempotente.)*
+- Endpoints autenticados `POST /accounts/:id/credit`, `POST /accounts/:id/debit` e `POST /accounts/:id/transfer`. _(Crédito/débito foram removidos na Fase 6; a transferência permanece, agora idempotente.)_
 - Testes unitários de crédito/débito/transferência e concorrência (`accounts.service.concurrency.spec.ts`), incluindo débitos simultâneos e transferências cruzadas; testes E2E de concorrência contra PostgreSQL real (`test/accounts-concurrency.e2e-spec.ts`), com `E2E_USE_REAL_DB=true` e PostgreSQL isolado na porta `5433`.
 
 ---
@@ -183,6 +185,7 @@ Esta fase estendeu a base sem reescrever as fases anteriores. Assim como na Fase
 - [x] Tabela `holds` com `amount`, `released_amount`, `captured_amount`, `status` e `created_by`
 - [x] `POST /accounts/:id/holds`, `POST /holds/:id/release`, `POST /holds/:id/capture`, `GET /holds/:id` e `GET /accounts/:id/holds` (admin, idempotentes)
 - [x] Release/capture aceitam valor parcial e encerram o hold quando o restante chega a zero
+- [x] `create` exige conta `USER` `ACTIVE`; `release`/`capture` aceitam `ACTIVE` ou `INACTIVE` para não deixar saldo bloqueado preso após a desativação do usuário
 - [x] Todo lançamento de hold/release/capture grava `hold_id`; invariante `locked_balance = Σ(amount − released − captured)` para holds `ACTIVE`
 
 ### Concorrência, auditoria e integridade
@@ -196,25 +199,29 @@ Esta fase estendeu a base sem reescrever as fases anteriores. Assim como na Fase
 
 - [x] `.env.example` e `docker-compose.yml` com defaults `moeda_*`, healthcheck no NestJS e `service_healthy` encadeado até o Nginx
 - [x] `nginx.conf` com `server_tokens off`, `client_max_body_size 1m`, `X-Forwarded-For $remote_addr` e `auth_request` nas rotas administrativas (incluindo `/issuance`, `/reserves`, `/holds` e `/ledger/audit`)
-- [x] Testes: `npm run build`, `npm run lint`, `npm test` (14 suítes / 157 testes) e `npm run test:e2e` (determinístico: 136 passam / 3 `skipped`; PostgreSQL real na 5433: 139/139)
+- [x] Endpoint dedicado `GET /internal/auth/admin` (`JwtAuthGuard` + `RolesGuard` + `@Roles('admin')`, `204`, `@SkipThrottle()`) usado pelo `auth_request`; `/internal/` externo responde `404`
+- [x] `merge_slashes on`, regex ancorada/case-insensitive e `error_page` convertendo falhas do subrequest em `503`; verificação por `scripts/check-edge.sh`
+- [x] Testes: `npm run build`, `npm run lint`, `npm test` (19 suítes / 204 testes) e `npm run test:e2e` (determinístico: 137 passam / 3 `skipped`; PostgreSQL real na 5433: 140/140)
 
 ---
 
 ## Fase 7 — Filas Assíncronas com BullMQ
 
-- [ ] **Redis** adicionado ao `docker-compose.yml` como serviço dependente do NestJS
-- [ ] Filas separadas criadas:
-  - `mint-settlement` — processamento de novos mintes
-  - `burn-payout` — processamento de queimas
-  - `reconciliation` — conciliação diária entre ledger e saldos
-  - `webhooks-notifications` — envio de webhooks e notificações ao usuário
-- [ ] Retries com backoff exponencial na BullMQ
-- [ ] `jobId` determinístico (hash dos parâmetros da requisição) para evitar duplicação de processamento
-- [ ] Padrão **Outbox**: tabela de eventos a serem publicados após a confirmação da transação bancária
+- [x] **Redis** `redis:7-alpine` no `docker-compose.yml` (rede interna, sem porta no host, `--appendonly yes`, senha `REDIS_PASSWORD`, healthcheck); `nestjs` depende com `service_healthy`. Variáveis `REDIS_HOST`/`REDIS_PORT`/`REDIS_PASSWORD` via `requireEnv` (driver `bullmq`); defaults `moeda_*` no `.env.example`
+- [x] Filas separadas (`QUEUES_DRIVER=bullmq|memory`): `mint-settlement` (5×2s, conc. 5), `burn-payout` (8×5s, conc. 1), `reconciliation` (3×10s), `webhooks-notifications` (10×3s), `maintenance` (3×10s); `removeOnComplete {age:86400,count:1000}`, `removeOnFail:false`. **Escolha:** `bullmq` direto + `ioredis` em `QueuesModule` (workers/producer fecham em `onApplicationShutdown`) — `@nestjs/bullmq` é compatível, mas o acesso direto simplifica o driver `memory` determinístico dos testes
+- [x] Retries com backoff exponencial e `jobId` determinístico `sha256(queue|eventType|aggregateId|dedupeKey)` em hex puro (BullMQ rejeita `:`)
+- [x] **Outbox transacional** (`outbox_events`, migration CREATE-only `20261209142222_phase7_async_queues`): evento gravado no mesmo `work(tx)` (`mint.completed`, `burn.completed`, `transfer.completed`, `hold.created/released/captured`, `payout.completed`, `settlement.failed`, `reconciliation.failed`, `user.deletion_requested`); relay reivindica com `FOR UPDATE SKIP LOCKED`, `jobId` determinístico, backoff até 10 tentativas → `FAILED`
+- [x] **Settlements**: mint/burn criam `settlements(PENDING)` + evento na mesma transação; `MintSettlementHandler`/`BurnPayoutHandler` finos via processors; gateways são interfaces com fake (`GATEWAY_MODE=fake`); burn só retira lastro **após** payout confirmado, uma vez (`Idempotency` `payout-<settlementId>`, ator = primeiro admin ativo)
+- [x] **Reconciliação** diária por moeda/dia (`reconciliation-daily-<currency>`, `0 4 * * *` via scheduler BullMQ; guard `hasRunForDay`); violação grava `reconciliation.failed` na outbox
+- [x] **Webhooks** assinados (`X-Moeda-Signature: t=…,v1=HMAC-SHA256(secret,"<ts>.<body>")`), 2xx entrega, 4xx (exceto 408/429) permanente, **3xx falha permanente** (`last_error = 'Redirecionamento não permitido'`), 5xx/timeout retry; **SSRF com IP fixado na conexão** (`undici` `Agent.connect.lookup` re-resolve e rejeita IP privado, conectando exatamente ao IP validado), `https` salvo `WEBHOOKS_ALLOW_INSECURE=true`, segredo só no `POST`
+- [x] **Notificações** do próprio usuário (`GET /notifications` e alias `/users/me/notifications`, `PATCH …/:id/read`, outra pessoa → 404); rotas administrativas novas no NestJS, `nginx.conf` (`auth_request`: `/queues`, `/settlements`, `/reconciliation`, `/webhooks`), `scripts/check-edge.sh` e seção Nginx do README
+- [x] **Manutenção via BullMQ**: `purge-user-deletions` (03:00) e `purge-idempotency-keys` (03:30); removidos `@Cron`/`ScheduleModule`/`@nestjs/schedule`
+- [x] Testes: `npm test` (**37 suítes / 314 testes**) e `npm run test:e2e` determinístico (11 suítes passam / 1 skipped; 145 passam / 3 skipped). Specs novos por assunto: `src/outbox/outbox-relay.service.spec.ts`, `src/settlements/handlers/*.spec.ts` e `settlements.service.spec.ts`, `src/reconciliation/reconciliation.service.spec.ts` e `handlers/reconciliation.handler.spec.ts`, `src/webhooks/{signature,webhooks.service}.spec.ts`, `handlers/*.spec.ts`, `ssrf/webhook-url.validator.spec.ts`, `transport/webhook.transport.spec.ts`, `src/notifications/notifications.service.spec.ts`, `src/queues/*.spec.ts`, `src/maintenance/handlers/*.spec.ts` e `test/phase7.e2e-spec.ts`
+- [ ] Depois: DLQ dedicada, painel de filas, gateways reais (hoje fakes atrás de interface) e publicação do relay fora da transação (estado `PUBLISHING`)
 
 ---
 
 **Documento gerado em:** 2026-12-03
-**Última atualização:** 2026-12-08
+**Última atualização:** 2026-12-09
 
 Este roadmap reflete fielmente o estado atual dos arquivos encontrados no repositório, marcando como concluído (`[x]`) tudo que já existe implementado e documentando as fases futuras de aprendizagem e implementação gradual.
