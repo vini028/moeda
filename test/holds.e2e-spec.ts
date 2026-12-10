@@ -38,6 +38,7 @@ describe('Holds (e2e)', () => {
       })
       .expect(201);
     const token = registered.body.accessToken as string;
+    const userId = registered.body.user.id as string;
 
     const account = await request(app.getHttpServer())
       .post('/accounts')
@@ -48,10 +49,14 @@ describe('Holds (e2e)', () => {
     const accountId = account.body.id as string;
     await fundAccount(app, adminToken, accountId, amount);
 
-    return { token, accountId };
+    return { token, userId, accountId };
   }
 
-  function createHold(accountId: string, amount: string, key = idempotencyKey()) {
+  function createHold(
+    accountId: string,
+    amount: string,
+    key = idempotencyKey(),
+  ) {
     return request(app.getHttpServer())
       .post(`/accounts/${accountId}/holds`)
       .set('Authorization', `Bearer ${adminToken}`)
@@ -149,6 +154,31 @@ describe('Holds (e2e)', () => {
       .expect(200);
     expect(byAccount.body).toHaveLength(1);
     expect(byAccount.body[0].id).toBe(holdId);
+  });
+
+  it('settles a hold after the account is deactivated by an admin', async () => {
+    const { accountId, userId } = await createFundedAccount();
+    const hold = await createHold(accountId, '30.00000000').expect(200);
+    const holdId = hold.body.holdId as string;
+
+    await request(app.getHttpServer())
+      .patch(`/users/${userId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'DISABLED' })
+      .expect(200);
+
+    // Creating a new hold on the inactive account must still be rejected.
+    await createHold(accountId, '1.00000000').expect(400);
+
+    const release = await settle(holdId, 'release', '10.00000000').expect(200);
+    expect(release.body.account.lockedBalance).toBe('20.00000000');
+
+    const capture = await settle(holdId, 'capture', '20.00000000').expect(200);
+    expect(capture.body.hold.status).toBe('CLOSED');
+    expect(capture.body.account.lockedBalance).toBe('0.00000000');
+    expect(capture.body.account.balance).toBe('80.00000000');
+
+    await expectLedgerConsistent(app);
   });
 
   it('returns 403 for a client and 400 without Idempotency-Key', async () => {

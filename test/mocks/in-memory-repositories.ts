@@ -34,10 +34,28 @@ import type {
   Hold,
   UpdateHoldInput,
 } from '../../src/holds/repository/holds.repository';
+import type { UserRole, UserStatus } from '../../src/db/schema/users.schema';
 import type {
-  UserRole,
-  UserStatus,
-} from '../../src/db/schema/users.schema';
+  OutboxEvent,
+  OutboxAggregateType,
+  OutboxEventType,
+  OutboxEventStatus,
+} from '../../src/db/schema/outbox-events.schema';
+import type {
+  Settlement,
+  SettlementKind,
+  SettlementStatus,
+} from '../../src/db/schema/settlements.schema';
+import type {
+  ReconciliationRun,
+  ReconciliationTrigger,
+} from '../../src/db/schema/reconciliation-runs.schema';
+import type { UserNotification } from '../../src/db/schema/user-notifications.schema';
+import type {
+  WebhookDelivery,
+  WebhookDeliveryStatus,
+} from '../../src/db/schema/webhook-deliveries.schema';
+import type { WebhookEndpoint } from '../../src/db/schema/webhook-endpoints.schema';
 import {
   formatScaledBigIntToDecimal,
   parseDecimalToScaledBigInt,
@@ -109,7 +127,9 @@ function hasBalance(account: InMemoryAccount): boolean {
 export class InMemoryUsersRepository {
   readonly users: InMemoryUser[] = [];
 
-  constructor(private readonly accountsRepository?: InMemoryAccountsRepository) {}
+  constructor(
+    private readonly accountsRepository?: InMemoryAccountsRepository,
+  ) {}
 
   findAll(limit = 20, offset = 0): PublicUser[] {
     return [...this.users]
@@ -288,6 +308,26 @@ export class InMemoryUsersRepository {
     });
   }
 
+  async requestDeletionInTransaction(
+    id: string,
+    deletionScheduledAt: Date,
+  ): Promise<PublicUser | null> {
+    return this.requestDeletion(id, deletionScheduledAt);
+  }
+
+  async transaction<T>(
+    callback: (executor: InMemoryUsersRepository) => Promise<T>,
+  ): Promise<T> {
+    return callback(this);
+  }
+
+  async findFirstActiveAdminId(): Promise<string | null> {
+    const admin = [...this.users]
+      .filter((u) => u.role === 'admin' && u.status === 'ACTIVE')
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())[0];
+    return admin?.id ?? null;
+  }
+
   async purgeExpiredDeletions(
     now: Date,
     unusablePasswordHash: string,
@@ -402,8 +442,7 @@ export class InMemoryAccountsRepository {
   ): Promise<InMemoryAccount | null> {
     return (
       this.accounts.find(
-        (account) =>
-          account.type === type && account.currency === currency,
+        (account) => account.type === type && account.currency === currency,
       ) ?? null
     );
   }
@@ -635,7 +674,9 @@ export class InMemoryLedgerAuditRepository {
 
   async getHoldLockedAggregates(currency: string): Promise<HoldLockedRow[]> {
     const accountsInCurrency = this.accountsRepository.accounts
-      .filter((account) => account.currency === currency && account.type === 'USER')
+      .filter(
+        (account) => account.currency === currency && account.type === 'USER',
+      )
       .sort((a, b) => a.id.localeCompare(b.id));
 
     return accountsInCurrency.map((account) => {
@@ -737,7 +778,11 @@ export class InMemoryIdempotencyRepository {
   async complete(id: string, status: number, body: unknown): Promise<void> {
     for (const [key, row] of this.keys.entries()) {
       if (row.id === id) {
-        this.keys.set(key, { ...row, responseStatus: status, responseBody: body });
+        this.keys.set(key, {
+          ...row,
+          responseStatus: status,
+          responseBody: body,
+        });
         return;
       }
     }
@@ -865,5 +910,429 @@ export class InMemoryHoldsRepository {
           a.createdAt.getTime() - b.createdAt.getTime() ||
           a.id.localeCompare(b.id),
       );
+  }
+}
+
+export class InMemoryOutboxRepository {
+  readonly events: OutboxEvent[] = [];
+  async transaction<T>(
+    cb: (e: InMemoryOutboxRepository) => Promise<T>,
+  ): Promise<T> {
+    const snap = this.events.map((e) => ({ ...e }));
+    try {
+      return await cb(this);
+    } catch (err) {
+      this.events.splice(0, this.events.length, ...snap);
+      throw err;
+    }
+  }
+  async insert(input: {
+    eventType: OutboxEventType;
+    aggregateType: OutboxAggregateType;
+    aggregateId: string;
+    payload: Record<string, unknown>;
+    dedupeKey: string;
+  }): Promise<OutboxEvent | null> {
+    if (
+      this.events.some(
+        (e) =>
+          e.eventType === input.eventType && e.dedupeKey === input.dedupeKey,
+      )
+    )
+      return null;
+    const now = new Date();
+    const row: OutboxEvent = {
+      id: randomUUID(),
+      ...input,
+      status: 'PENDING' as OutboxEventStatus,
+      attempts: 0,
+      availableAt: now,
+      publishedAt: null,
+      lastError: null,
+      createdAt: now,
+    };
+    this.events.push(row);
+    return { ...row };
+  }
+  async claimPending(limit: number, now: Date): Promise<OutboxEvent[]> {
+    return this.events
+      .filter(
+        (e) =>
+          e.status === 'PENDING' && e.availableAt.getTime() <= now.getTime(),
+      )
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+      .slice(0, limit)
+      .map((e) => ({ ...e }));
+  }
+  async markPublished(id: string, publishedAt: Date): Promise<void> {
+    const e = this.events.find((c) => c.id === id);
+    if (e) {
+      e.status = 'PUBLISHED';
+      e.publishedAt = publishedAt;
+      e.lastError = null;
+    }
+  }
+  async markFailed(
+    id: string,
+    input: {
+      attempts: number;
+      availableAt: Date;
+      lastError: string;
+      status: 'PENDING' | 'FAILED';
+    },
+  ): Promise<void> {
+    const e = this.events.find((c) => c.id === id);
+    if (e) {
+      e.attempts = input.attempts;
+      e.availableAt = input.availableAt;
+      e.lastError = input.lastError;
+      e.status = input.status;
+    }
+  }
+  async findById(id: string): Promise<OutboxEvent | null> {
+    const e = this.events.find((c) => c.id === id);
+    return e ? { ...e } : null;
+  }
+  findAll(): Promise<OutboxEvent[]> {
+    return Promise.resolve(this.events.map((e) => ({ ...e })));
+  }
+}
+
+export class InMemorySettlementsRepository {
+  readonly settlements: Settlement[] = [];
+  async transaction<T>(
+    cb: (e: InMemorySettlementsRepository) => Promise<T>,
+  ): Promise<T> {
+    const snap = this.settlements.map((s) => ({ ...s }));
+    try {
+      return await cb(this);
+    } catch (err) {
+      this.settlements.splice(0, this.settlements.length, ...snap);
+      throw err;
+    }
+  }
+  async insert(input: {
+    kind: SettlementKind;
+    journalEntryId: string;
+    accountId: string;
+    currency: string;
+    amount: string;
+  }): Promise<Settlement> {
+    const now = new Date();
+    const row: Settlement = {
+      id: randomUUID(),
+      ...input,
+      status: 'PENDING' as SettlementStatus,
+      attempts: 0,
+      externalReference: null,
+      lastError: null,
+      createdAt: now,
+      updatedAt: now,
+      completedAt: null,
+    };
+    this.settlements.push(row);
+    return { ...row };
+  }
+  async findById(id: string): Promise<Settlement | null> {
+    const s = this.settlements.find((c) => c.id === id);
+    return s ? { ...s } : null;
+  }
+  async findByIdForUpdate(id: string): Promise<Settlement | null> {
+    return this.findById(id);
+  }
+  async update(
+    id: string,
+    input: {
+      status: SettlementStatus;
+      attempts?: number;
+      externalReference?: string | null;
+      lastError?: string | null;
+      completedAt?: Date | null;
+    },
+  ): Promise<Settlement> {
+    const s = this.settlements.find((c) => c.id === id);
+    if (!s) throw new Error(`Settlement ${id} não encontrado`);
+    s.status = input.status;
+    if (input.attempts !== undefined) s.attempts = input.attempts;
+    if (input.externalReference !== undefined)
+      s.externalReference = input.externalReference;
+    if (input.lastError !== undefined) s.lastError = input.lastError;
+    if (input.completedAt !== undefined) s.completedAt = input.completedAt;
+    s.updatedAt = new Date();
+    return { ...s };
+  }
+  list(input: {
+    status?: SettlementStatus;
+    kind?: SettlementKind;
+    limit: number;
+    offset: number;
+  }): Promise<Settlement[]> {
+    return Promise.resolve(
+      this.settlements
+        .filter(
+          (s) =>
+            (!input.status || s.status === input.status) &&
+            (!input.kind || s.kind === input.kind),
+        )
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+        .slice(input.offset, input.offset + input.limit)
+        .map((s) => ({ ...s })),
+    );
+  }
+}
+
+export class InMemoryReconciliationRepository {
+  readonly runs: ReconciliationRun[] = [];
+  constructor(
+    private readonly accountsRepository?: InMemoryAccountsRepository,
+  ) {}
+  async transaction<T>(
+    cb: (e: InMemoryReconciliationRepository) => Promise<T>,
+  ): Promise<T> {
+    const snap = this.runs.map((r) => ({ ...r }));
+    try {
+      return await cb(this);
+    } catch (err) {
+      this.runs.splice(0, this.runs.length, ...snap);
+      throw err;
+    }
+  }
+  distinctCurrencies(): Promise<string[]> {
+    const s = new Set(
+      (this.accountsRepository?.accounts ?? []).map((a) => a.currency),
+    );
+    return Promise.resolve([...s].sort());
+  }
+  async hasRunForDay(
+    currency: string,
+    dayStart: Date,
+    dayEnd: Date,
+  ): Promise<boolean> {
+    return this.runs.some(
+      (r) =>
+        r.currency === currency &&
+        r.startedAt.getTime() >= dayStart.getTime() &&
+        r.startedAt.getTime() < dayEnd.getTime(),
+    );
+  }
+  async insert(input: {
+    currency: string;
+    trigger: ReconciliationTrigger;
+    triggeredBy: string | null;
+  }): Promise<ReconciliationRun> {
+    const now = new Date();
+    const row: ReconciliationRun = {
+      id: randomUUID(),
+      ...input,
+      ok: false,
+      violations: [],
+      startedAt: now,
+      finishedAt: null,
+    };
+    this.runs.push(row);
+    return { ...row };
+  }
+  async finish(
+    id: string,
+    input: { ok: boolean; violations: unknown[] },
+  ): Promise<ReconciliationRun> {
+    const r = this.runs.find((c) => c.id === id);
+    if (!r) throw new Error('run não encontrado');
+    r.ok = input.ok;
+    r.violations = input.violations;
+    r.finishedAt = new Date();
+    return { ...r };
+  }
+  async findById(id: string): Promise<ReconciliationRun | null> {
+    const r = this.runs.find((c) => c.id === id);
+    return r ? { ...r } : null;
+  }
+  list(limit: number, offset: number): Promise<ReconciliationRun[]> {
+    return Promise.resolve(
+      [...this.runs]
+        .sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime())
+        .slice(offset, offset + limit)
+        .map((r) => ({ ...r })),
+    );
+  }
+}
+
+export class InMemoryNotificationsRepository {
+  readonly notifications: UserNotification[] = [];
+  async insert(input: {
+    userId: string;
+    type: string;
+    payload: Record<string, unknown>;
+  }): Promise<UserNotification | null> {
+    const eventId = input.payload.eventId;
+    if (
+      eventId &&
+      this.notifications.some(
+        (n) =>
+          n.userId === input.userId &&
+          n.type === input.type &&
+          n.payload.eventId === eventId,
+      )
+    )
+      return null;
+    const row: UserNotification = {
+      id: randomUUID(),
+      ...input,
+      readAt: null,
+      createdAt: new Date(),
+    };
+    this.notifications.push(row);
+    return { ...row };
+  }
+  listByUser(
+    userId: string,
+    limit: number,
+    offset: number,
+  ): Promise<UserNotification[]> {
+    return Promise.resolve(
+      this.notifications
+        .filter((n) => n.userId === userId)
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+        .slice(offset, offset + limit)
+        .map((n) => ({ ...n })),
+    );
+  }
+  async markRead(id: string, userId: string): Promise<UserNotification | null> {
+    const n = this.notifications.find(
+      (c) => c.id === id && c.userId === userId,
+    );
+    if (!n) return null;
+    n.readAt = new Date();
+    return { ...n };
+  }
+}
+
+export class InMemoryWebhooksRepository {
+  readonly endpoints: WebhookEndpoint[] = [];
+  readonly deliveries: WebhookDelivery[] = [];
+  constructor(private readonly outbox?: InMemoryOutboxRepository) {}
+  async createEndpoint(input: {
+    url: string;
+    secret: string;
+    eventTypes: string[];
+    createdBy: string;
+  }): Promise<WebhookEndpoint> {
+    const now = new Date();
+    const row: WebhookEndpoint = {
+      id: randomUUID(),
+      ...input,
+      active: true,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.endpoints.push(row);
+    return { ...row };
+  }
+  listEndpoints(
+    limit: number,
+    offset: number,
+  ): Promise<Omit<WebhookEndpoint, 'secret'>[]> {
+    return Promise.resolve(
+      [...this.endpoints]
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+        .slice(offset, offset + limit)
+        .map(({ secret: _s, ...rest }) => rest),
+    );
+  }
+  async findEndpointById(id: string): Promise<WebhookEndpoint | null> {
+    const e = this.endpoints.find((c) => c.id === id);
+    return e ? { ...e } : null;
+  }
+  findActiveEndpointsForEventType(
+    eventType: string,
+  ): Promise<WebhookEndpoint[]> {
+    return Promise.resolve(
+      this.endpoints
+        .filter((e) => e.active && e.eventTypes.includes(eventType))
+        .map((e) => ({ ...e })),
+    );
+  }
+  async deactivateEndpoint(
+    id: string,
+  ): Promise<Omit<WebhookEndpoint, 'secret'> | null> {
+    const e = this.endpoints.find((c) => c.id === id);
+    if (!e) return null;
+    e.active = false;
+    const { secret: _s, ...rest } = e;
+    return rest;
+  }
+  async updateEndpoint(
+    id: string,
+    input: { active?: boolean; eventTypes?: string[] },
+  ): Promise<Omit<WebhookEndpoint, 'secret'> | null> {
+    const e = this.endpoints.find((c) => c.id === id);
+    if (!e) return null;
+    if (input.active !== undefined) e.active = input.active;
+    if (input.eventTypes !== undefined) e.eventTypes = input.eventTypes;
+    const { secret: _s, ...rest } = e;
+    return rest;
+  }
+  async createDelivery(
+    endpointId: string,
+    eventId: string,
+  ): Promise<WebhookDelivery | null> {
+    if (
+      this.deliveries.some(
+        (d) => d.endpointId === endpointId && d.eventId === eventId,
+      )
+    )
+      return null;
+    const row: WebhookDelivery = {
+      id: randomUUID(),
+      endpointId,
+      eventId,
+      status: 'PENDING' as WebhookDeliveryStatus,
+      attempts: 0,
+      lastStatusCode: null,
+      lastError: null,
+      deliveredAt: null,
+      createdAt: new Date(),
+    };
+    this.deliveries.push(row);
+    return { ...row };
+  }
+  async findDeliveryByEndpointAndEvent(
+    endpointId: string,
+    eventId: string,
+  ): Promise<WebhookDelivery | null> {
+    const d = this.deliveries.find(
+      (c) => c.endpointId === endpointId && c.eventId === eventId,
+    );
+    return d ? { ...d } : null;
+  }
+  async findDeliveryById(id: string): Promise<WebhookDelivery | null> {
+    const d = this.deliveries.find((c) => c.id === id);
+    return d ? { ...d } : null;
+  }
+  async updateDelivery(
+    id: string,
+    input: {
+      status: WebhookDeliveryStatus;
+      attempts: number;
+      lastStatusCode: number | null;
+      lastError: string | null;
+      deliveredAt: Date | null;
+    },
+  ): Promise<WebhookDelivery | null> {
+    const d = this.deliveries.find((c) => c.id === id);
+    if (!d) return null;
+    Object.assign(d, input);
+    return { ...d };
+  }
+  listDeliveries(limit: number, offset: number): Promise<WebhookDelivery[]> {
+    return Promise.resolve(
+      [...this.deliveries]
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+        .slice(offset, offset + limit)
+        .map((d) => ({ ...d })),
+    );
+  }
+  async findEventById(id: string): Promise<OutboxEvent | null> {
+    return this.outbox ? this.outbox.findById(id) : null;
   }
 }

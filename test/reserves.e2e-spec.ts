@@ -2,6 +2,7 @@ import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { createTestApp, TestAppContext } from './mocks/test-app';
 import { idempotencyKey, issuance } from './helpers/fund-account';
+import { expectLedgerConsistent } from './helpers/ledger-consistency';
 
 const password = 'password123';
 const adminEmail = 'admin@moeda.test';
@@ -90,6 +91,7 @@ describe('Reservas (e2e)', () => {
       netIssuance: '0.00000000',
       availableBacking: '100.00000000',
     });
+    await expectLedgerConsistent(app);
   });
 
   it('replays an idempotent deposit without duplicating the reserve', async () => {
@@ -101,6 +103,7 @@ describe('Reservas (e2e)', () => {
 
     const response = await summary().expect(200);
     expect(response.body.reserveBalance).toBe('50.00000000');
+    await expectLedgerConsistent(app);
   });
 
   it('mint requires backing and cannot exceed the registered reserve', async () => {
@@ -126,6 +129,7 @@ describe('Reservas (e2e)', () => {
       amount: '50.00000000',
       description: 'No limite do lastro',
     }).expect(200);
+    await expectLedgerConsistent(app);
   });
 
   it('withdrawal cannot take the reserve below net issuance', async () => {
@@ -151,6 +155,7 @@ describe('Reservas (e2e)', () => {
       netIssuance: '60.00000000',
       availableBacking: '0.00000000',
     });
+    await expectLedgerConsistent(app);
   });
 
   it('validates the currency parameter', async () => {
