@@ -1,6 +1,15 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { Account, AccountsRepository, DbExecutor } from './repository/accounts.repository';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import {
+  Account,
+  AccountsRepository,
+  DbExecutor,
+} from './repository/accounts.repository';
 import { LedgerService } from '../ledger/ledger.service';
+import { OutboxService } from '../outbox/outbox.service';
 import { CreateAccountDto } from './dto/create-account.dto';
 import { TransferAccountDto } from './dto/transfer-account.dto';
 import {
@@ -11,6 +20,7 @@ import { mapPgError } from '../common/errors/pg-error.util';
 import {
   IdempotencyService,
   IdempotentResult,
+  RunIdempotentInput,
 } from '../common/idempotency/idempotency.service';
 
 /**
@@ -39,6 +49,7 @@ export class AccountsService {
     private readonly accountsRepository: AccountsRepository,
     private readonly ledgerService: LedgerService,
     private readonly idempotencyService: IdempotencyService,
+    private readonly outbox: OutboxService,
   ) {}
 
   async create(currentUserId: string, data: CreateAccountDto) {
@@ -182,6 +193,18 @@ export class AccountsService {
     );
   }
 
+  /** Applies the shared PostgreSQL error mapping to the idempotent operation. */
+  private async runIdempotent<T>(
+    input: RunIdempotentInput,
+    work: (tx: DbExecutor) => Promise<{ status: number; body: T }>,
+  ): Promise<IdempotentResult<T>> {
+    try {
+      return await this.idempotencyService.run(input, work);
+    } catch (error) {
+      mapPgError(error);
+    }
+  }
+
   async transfer(
     sourceAccountId: string,
     currentUserId: string,
@@ -194,7 +217,7 @@ export class AccountsService {
       );
     }
 
-    return this.idempotencyService.run(
+    return this.runIdempotent(
       {
         actorId: currentUserId,
         operation: 'accounts:transfer',
@@ -232,9 +255,7 @@ export class AccountsService {
           );
         }
 
-        const sourceBalance = parseDecimalToScaledBigInt(
-          sourceAccount.balance,
-        );
+        const sourceBalance = parseDecimalToScaledBigInt(sourceAccount.balance);
         const sourceLocked = parseDecimalToScaledBigInt(
           sourceAccount.lockedBalance,
         );
@@ -290,6 +311,25 @@ export class AccountsService {
                 type: 'credit',
               },
             ],
+          },
+          tx,
+        );
+
+        await this.outbox.record(
+          {
+            eventType: 'transfer.completed',
+            aggregateType: 'journal_entry',
+            aggregateId: entry.id,
+            dedupeKey: entry.id,
+            payload: {
+              journalEntryId: entry.id,
+              sourceAccountId: sourceAccount.id,
+              targetAccountId: targetAccount.id,
+              sourceUserId: sourceAccount.userId,
+              targetUserId: targetAccount.userId,
+              currency: sourceAccount.currency,
+              amount: formattedAmount,
+            },
           },
           tx,
         );

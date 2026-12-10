@@ -1,4 +1,8 @@
-import { ConflictException, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+} from '@nestjs/common';
 import { AccountsRepository } from '../accounts/repository/accounts.repository';
 import {
   formatScaledBigIntToDecimal,
@@ -8,7 +12,9 @@ import { DbExecutor } from '../db/db-executor';
 import {
   IdempotencyService,
   IdempotentResult,
+  RunIdempotentInput,
 } from '../common/idempotency/idempotency.service';
+import { mapPgError } from '../common/errors/pg-error.util';
 import { ReserveOperationDto } from './dto/reserve-operation.dto';
 import { ReservesRepository } from './repository/reserves.repository';
 
@@ -47,7 +53,7 @@ export class ReservesService {
     key: string,
     dto: ReserveOperationDto,
   ): Promise<IdempotentResult<ReserveMovementResult>> {
-    return this.idempotencyService.run(
+    return this.runIdempotent(
       {
         actorId,
         operation: `reserves:deposit:${currency}`,
@@ -64,7 +70,7 @@ export class ReservesService {
     key: string,
     dto: ReserveOperationDto,
   ): Promise<IdempotentResult<ReserveMovementResult>> {
-    return this.idempotencyService.run(
+    return this.runIdempotent(
       {
         actorId,
         operation: `reserves:withdrawal:${currency}`,
@@ -73,6 +79,30 @@ export class ReservesService {
       },
       (tx) => this.move(currency, actorId, key, 'withdrawal', dto, tx),
     );
+  }
+
+  /**
+   * Withdrawal that participates in an ALREADY OPEN transaction. Used by the
+   * burn payout handler, which must complete the settlement, append the reserve
+   * entry and write the idempotency row atomically. The caller supplies the
+   * deterministic key and wraps this call in IdempotencyService.runInTransaction.
+   */
+  async withdrawInTransaction(
+    currency: string,
+    actorId: string,
+    key: string,
+    dto: ReserveOperationDto,
+    tx: DbExecutor,
+  ): Promise<ReserveMovementResult> {
+    const result = await this.move(
+      currency,
+      actorId,
+      key,
+      'withdrawal',
+      dto,
+      tx,
+    );
+    return result.body;
   }
 
   async getSummary(
@@ -84,9 +114,7 @@ export class ReservesService {
       executor,
     );
     const netIssuance = await this.netIssuance(currency, executor);
-    const reserveBalance = parseDecimalToScaledBigInt(
-      reserve?.balance ?? '0',
-    );
+    const reserveBalance = parseDecimalToScaledBigInt(reserve?.balance ?? '0');
 
     return {
       currency,
@@ -99,16 +127,25 @@ export class ReservesService {
   }
 
   /** Net issuance is the mirror of the SYSTEM liability balance. */
-  async netIssuance(
-    currency: string,
-    executor?: DbExecutor,
-  ): Promise<bigint> {
+  async netIssuance(currency: string, executor?: DbExecutor): Promise<bigint> {
     const system = await this.accountsRepository.findInternalAccount(
       'SYSTEM',
       currency,
       executor,
     );
     return -parseDecimalToScaledBigInt(system?.balance ?? '0');
+  }
+
+  /** Applies the shared PostgreSQL error mapping to the idempotent operation. */
+  private async runIdempotent<T>(
+    input: RunIdempotentInput,
+    work: (tx: DbExecutor) => Promise<{ status: number; body: T }>,
+  ): Promise<IdempotentResult<T>> {
+    try {
+      return await this.idempotencyService.run(input, work);
+    } catch (error) {
+      mapPgError(error);
+    }
   }
 
   private async move(
@@ -121,7 +158,9 @@ export class ReservesService {
   ): Promise<{ status: number; body: ReserveMovementResult }> {
     const delta = parseDecimalToScaledBigInt(dto.amount);
     if (delta <= 0n) {
-      throw new ConflictException('Valor da movimentação deve ser maior que zero');
+      throw new BadRequestException(
+        'Valor da movimentação deve ser maior que zero',
+      );
     }
 
     // Lock order: idempotency (outer transaction) → reserves → accounts.

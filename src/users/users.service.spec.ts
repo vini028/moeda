@@ -9,6 +9,7 @@ import {
 import * as bcrypt from 'bcrypt';
 import { UsersService, DELETION_GRACE_PERIOD_DAYS } from './users.service';
 import { UsersRepository } from './repository/users.repository';
+import { OutboxService } from '../outbox/outbox.service';
 import type { AuthRequestUser } from '../guard/jwt-auth.guard';
 
 jest.mock('bcrypt', () => ({
@@ -61,8 +62,11 @@ describe('UsersService', () => {
     deactivate: jest.Mock;
     reactivate: jest.Mock;
     requestDeletion: jest.Mock;
+    requestDeletionInTransaction: jest.Mock;
+    transaction: jest.Mock;
     purgeExpiredDeletions: jest.Mock;
   };
+  let outbox: { record: jest.Mock };
 
   beforeEach(async () => {
     jest.clearAllMocks();
@@ -74,20 +78,30 @@ describe('UsersService', () => {
       findById: jest.fn().mockResolvedValue(publicUser),
       findByIdWithHash: jest.fn().mockResolvedValue(withHash),
       update: jest.fn().mockResolvedValue(publicUser),
-      deactivate: jest.fn().mockResolvedValue({ ...publicUser, status: 'DISABLED' }),
+      deactivate: jest
+        .fn()
+        .mockResolvedValue({ ...publicUser, status: 'DISABLED' }),
       reactivate: jest.fn().mockResolvedValue(publicUser),
       requestDeletion: jest
         .fn()
         .mockResolvedValue({ ...publicUser, status: 'PENDING_DELETION' }),
+      requestDeletionInTransaction: jest
+        .fn()
+        .mockResolvedValue({ ...publicUser, status: 'PENDING_DELETION' }),
+      transaction: jest.fn(async (callback: (tx: unknown) => unknown) =>
+        callback({}),
+      ),
       purgeExpiredDeletions: jest
         .fn()
         .mockResolvedValue({ purged: [USER_ID], skipped: [] }),
     };
+    outbox = { record: jest.fn() };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         UsersService,
         { provide: UsersRepository, useValue: repository },
+        { provide: OutboxService, useValue: outbox },
       ],
     }).compile();
 
@@ -128,9 +142,9 @@ describe('UsersService', () => {
     it('throws NotFoundException for an unknown UUID', async () => {
       repository.findById.mockResolvedValueOnce(null);
 
-      await expect(service.findOne(adminActor, MISSING_ID)).rejects.toBeInstanceOf(
-        NotFoundException,
-      );
+      await expect(
+        service.findOne(adminActor, MISSING_ID),
+      ).rejects.toBeInstanceOf(NotFoundException);
     });
   });
 
@@ -305,11 +319,9 @@ describe('UsersService', () => {
         'current-password',
         withHash.passwordHash,
       );
-      expect(repository.requestDeletion).toHaveBeenCalledTimes(1);
-      const [, scheduledAt] = repository.requestDeletion.mock.calls[0] as [
-        string,
-        Date,
-      ];
+      expect(repository.requestDeletionInTransaction).toHaveBeenCalledTimes(1);
+      const [, scheduledAt] = repository.requestDeletionInTransaction.mock
+        .calls[0] as [string, Date];
       expect(scheduledAt.getTime()).toBeGreaterThanOrEqual(
         before + DELETION_GRACE_PERIOD_DAYS * 24 * 60 * 60 * 1000,
       );
@@ -325,7 +337,7 @@ describe('UsersService', () => {
       await expect(
         service.requestDeletion(clientActor, { password: 'wrong-password' }),
       ).rejects.toBeInstanceOf(UnauthorizedException);
-      expect(repository.requestDeletion).not.toHaveBeenCalled();
+      expect(repository.requestDeletionInTransaction).not.toHaveBeenCalled();
     });
 
     it('rejects deletion for a non-active user', async () => {
@@ -337,7 +349,7 @@ describe('UsersService', () => {
       await expect(
         service.requestDeletion(clientActor, { password: 'current-password' }),
       ).rejects.toBeInstanceOf(ForbiddenException);
-      expect(repository.requestDeletion).not.toHaveBeenCalled();
+      expect(repository.requestDeletionInTransaction).not.toHaveBeenCalled();
     });
 
     it('throws NotFoundException for an unknown user', async () => {

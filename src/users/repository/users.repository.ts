@@ -34,8 +34,7 @@ export const DEFAULT_PAGE_SIZE = 20;
 export const MAX_PAGE_SIZE = 100;
 
 export type DbExecutor =
-  | NodePgDatabase
-  | Parameters<Parameters<NodePgDatabase['transaction']>[0]>[0];
+  NodePgDatabase | Parameters<Parameters<NodePgDatabase['transaction']>[0]>[0];
 
 export interface CreateUserRecordInput {
   name: string;
@@ -96,10 +95,7 @@ export class UsersRepository {
   }
 
   async findByIdWithHash(id: string, executor: DbExecutor = this.db) {
-    const [user] = await executor
-      .select()
-      .from(users)
-      .where(eq(users.id, id));
+    const [user] = await executor.select().from(users).where(eq(users.id, id));
 
     return user ?? null;
   }
@@ -130,6 +126,25 @@ export class UsersRepository {
       .where(eq(users.email, email));
 
     return user ?? null;
+  }
+
+  /**
+   * "System actor" used by automated jobs that must fill `created_by` on
+   * ledger/reserve/audit rows: the first active administrator (created_at order).
+   */
+  async findFirstActiveAdminId(
+    executor: DbExecutor = this.db,
+  ): Promise<string | null> {
+    const [admin] = await executor
+      .select({ id: users.id })
+      .from(users)
+      .where(
+        and(eq(users.role, ADMIN_ROLE), eq(users.status, ACTIVE_USER_STATUS)),
+      )
+      .orderBy(asc(users.createdAt), asc(users.id))
+      .limit(1);
+
+    return admin?.id ?? null;
   }
 
   async create(data: CreateUserRecordInput) {
@@ -277,33 +292,45 @@ export class UsersRepository {
    * zero balance and zero locked balance.
    */
   async requestDeletion(id: string, deletionScheduledAt: Date) {
-    return this.db.transaction(async (tx) => {
-      const [lockedUser] = await tx
-        .select({ id: users.id })
-        .from(users)
-        .where(eq(users.id, id))
-        .for('update');
+    return this.db.transaction((tx) =>
+      this.requestDeletionInTransaction(id, deletionScheduledAt, tx),
+    );
+  }
 
-      if (!lockedUser) {
-        return null;
-      }
+  /**
+   * Same as `requestDeletion`, but participates in the caller's transaction so
+   * the `user.deletion_requested` outbox event commits atomically with it.
+   */
+  async requestDeletionInTransaction(
+    id: string,
+    deletionScheduledAt: Date,
+    tx: DbExecutor,
+  ) {
+    const [lockedUser] = await tx
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.id, id))
+      .for('update');
 
-      const userAccounts = await this.lockUserAccounts(id, tx);
-      const withBalance = this.nonZeroAccounts(userAccounts);
-      if (withBalance.length > 0) {
-        throw new ConflictException({
-          message: 'Transfira todo o saldo antes de excluir a conta',
-          accounts: withBalance,
-        });
-      }
+    if (!lockedUser) {
+      return null;
+    }
 
-      await this.updateAccountsStatus(id, INACTIVE_ACCOUNT_STATUS, tx);
-      return this.updateWithExecutor(
-        id,
-        { status: PENDING_DELETION_USER_STATUS, deletionScheduledAt },
-        tx,
-      );
-    });
+    const userAccounts = await this.lockUserAccounts(id, tx);
+    const withBalance = this.nonZeroAccounts(userAccounts);
+    if (withBalance.length > 0) {
+      throw new ConflictException({
+        message: 'Transfira todo o saldo antes de excluir a conta',
+        accounts: withBalance,
+      });
+    }
+
+    await this.updateAccountsStatus(id, INACTIVE_ACCOUNT_STATUS, tx);
+    return this.updateWithExecutor(
+      id,
+      { status: PENDING_DELETION_USER_STATUS, deletionScheduledAt },
+      tx,
+    );
   }
 
   /**

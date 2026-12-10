@@ -26,6 +26,7 @@ import {
   DISABLED_USER_STATUS,
   PENDING_DELETION_USER_STATUS,
 } from '../db/schema/users.schema';
+import { OutboxService } from '../outbox/outbox.service';
 import {
   UpdateUserRecordInput,
   UsersRepository,
@@ -37,7 +38,10 @@ export const DELETION_GRACE_PERIOD_DAYS = 30;
 export class UsersService {
   private readonly logger = new Logger(UsersService.name);
 
-  constructor(private readonly usersRepository: UsersRepository) {}
+  constructor(
+    private readonly usersRepository: UsersRepository,
+    private readonly outbox: OutboxService,
+  ) {}
 
   findAll(query: ListUsersDto) {
     return this.usersRepository.findAll(query.limit, query.offset);
@@ -64,11 +68,7 @@ export class UsersService {
     return user;
   }
 
-  async update(
-    actor: AuthRequestUser,
-    targetId: string,
-    data: unknown,
-  ) {
+  async update(actor: AuthRequestUser, targetId: string, data: unknown) {
     if (actor.role === 'admin') {
       return this.updateAsAdmin(actor, targetId, data);
     }
@@ -148,9 +148,7 @@ export class UsersService {
     }
 
     if (target.status === DELETED_USER_STATUS) {
-      throw new ConflictException(
-        'Usuário removido não pode ser alterado',
-      );
+      throw new ConflictException('Usuário removido não pode ser alterado');
     }
 
     if (target.status === PENDING_DELETION_USER_STATUS) {
@@ -208,14 +206,30 @@ export class UsersService {
       Date.now() + DELETION_GRACE_PERIOD_DAYS * 24 * 60 * 60 * 1000,
     );
 
-    const updated = await this.usersRepository.requestDeletion(
-      userId,
-      deletionScheduledAt,
-    );
-    if (!updated) {
-      throw new NotFoundException(`Usuário ${userId} não encontrado`);
-    }
-    return updated;
+    return this.usersRepository.transaction(async (tx) => {
+      const updated = await this.usersRepository.requestDeletionInTransaction(
+        userId,
+        deletionScheduledAt,
+        tx,
+      );
+      if (!updated) {
+        throw new NotFoundException(`Usuário ${userId} não encontrado`);
+      }
+      await this.outbox.record(
+        {
+          eventType: 'user.deletion_requested',
+          aggregateType: 'user',
+          aggregateId: userId,
+          dedupeKey: `user-deletion-${userId}-${deletionScheduledAt.getTime()}`,
+          payload: {
+            userId,
+            deletionScheduledAt: deletionScheduledAt.toISOString(),
+          },
+        },
+        tx,
+      );
+      return updated;
+    });
   }
 
   /**
@@ -230,9 +244,7 @@ export class UsersService {
       unusablePasswordHash,
     );
     if (result.purged.length > 0) {
-      this.logger.log(
-        `Contas anonimizadas: ${result.purged.join(', ')}`,
-      );
+      this.logger.log(`Contas anonimizadas: ${result.purged.join(', ')}`);
     }
     if (result.skipped.length > 0) {
       this.logger.warn(

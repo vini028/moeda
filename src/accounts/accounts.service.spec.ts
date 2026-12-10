@@ -4,6 +4,7 @@ import {
   BadRequestException,
   ConflictException,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { AccountsService } from './accounts.service';
 import {
@@ -13,6 +14,7 @@ import {
 } from './repository/accounts.repository';
 import { LedgerService } from '../ledger/ledger.service';
 import { IdempotencyService } from '../common/idempotency/idempotency.service';
+import { OutboxService } from '../outbox/outbox.service';
 
 const USER_ID = '550e8400-e29b-41d4-a716-446655440000';
 const OTHER_USER_ID = '6ba7b810-9dad-11d1-80b4-00c04fd430c8';
@@ -64,6 +66,7 @@ describe('AccountsService', () => {
         { provide: AccountsRepository, useValue: repository },
         { provide: LedgerService, useValue: ledgerService },
         { provide: IdempotencyService, useValue: { run: jest.fn() } },
+        { provide: OutboxService, useValue: { record: jest.fn() } },
       ],
     }).compile();
 
@@ -309,7 +312,10 @@ class FakeAccountsRepository {
     const current = new Promise<void>((resolve) => {
       release = resolve;
     });
-    this.lockTails.set(id, previous.then(() => current));
+    this.lockTails.set(
+      id,
+      previous.then(() => current),
+    );
     await previous;
     return release;
   }
@@ -380,16 +386,14 @@ function buildService(
   accounts: FakeAccount[],
   options: { rollbackMode?: boolean } = {},
 ) {
-  const repository = new FakeAccountsRepository(
-    accounts,
-    options.rollbackMode,
-  );
+  const repository = new FakeAccountsRepository(accounts, options.rollbackMode);
   const ledger = makeLedgerStub();
   const idempotency = new FakeIdempotencyService(repository);
   const service = new AccountsService(
     repository as unknown as AccountsRepository,
     ledger.service,
     idempotency as unknown as IdempotencyService,
+    { record: jest.fn() } as unknown as OutboxService,
   );
 
   return { service, repository, ledger };
@@ -439,11 +443,16 @@ describe('AccountsService — transferência (unitário)', () => {
       }),
     ]);
 
-    const result = await service.transfer(ACCOUNT_ID, USER_ID, 'key-transfer-1', {
-      targetAccountId: ACCOUNT_B_ID,
-      amount: '35.50000000',
-      description: 'Transferência de teste',
-    });
+    const result = await service.transfer(
+      ACCOUNT_ID,
+      USER_ID,
+      'key-transfer-1',
+      {
+        targetAccountId: ACCOUNT_B_ID,
+        amount: '35.50000000',
+        description: 'Transferência de teste',
+      },
+    );
 
     expect(repository.get(ACCOUNT_ID)?.balance).toBe('64.50000000');
     expect(repository.get(ACCOUNT_B_ID)?.balance).toBe('55.50000000');
@@ -465,6 +474,40 @@ describe('AccountsService — transferência (unitário)', () => {
       ],
     });
   });
+
+  it.each([
+    ['23514', ConflictException],
+    ['22003', BadRequestException],
+    ['40P01', ServiceUnavailableException],
+  ])(
+    'mapeia o código PostgreSQL %s para %s na transferência',
+    async (code, exception) => {
+      const { service, repository } = buildService([
+        makeFakeAccount({
+          id: ACCOUNT_ID,
+          currency: 'STBC',
+          balance: '100.00000000',
+        }),
+        makeFakeAccount({
+          id: ACCOUNT_B_ID,
+          currency: 'STBC',
+          balance: '0.00000000',
+        }),
+      ]);
+      jest
+        .spyOn(repository, 'lockAccounts')
+        .mockRejectedValueOnce(
+          Object.assign(new Error('database failure'), { code }),
+        );
+
+      await expect(
+        service.transfer(ACCOUNT_ID, USER_ID, `key-${code}`, {
+          targetAccountId: ACCOUNT_B_ID,
+          amount: '1.00000000',
+        }),
+      ).rejects.toBeInstanceOf(exception);
+    },
+  );
 
   it('rejeita saldo disponível insuficiente considerando lockedBalance', async () => {
     const { service, repository, ledger } = buildService([

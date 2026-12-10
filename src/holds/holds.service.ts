@@ -4,7 +4,10 @@ import {
   InternalServerErrorException,
   NotFoundException,
 } from '@nestjs/common';
-import { Account, AccountsRepository } from '../accounts/repository/accounts.repository';
+import {
+  Account,
+  AccountsRepository,
+} from '../accounts/repository/accounts.repository';
 import {
   formatScaledBigIntToDecimal,
   parseDecimalToScaledBigInt,
@@ -12,10 +15,13 @@ import {
 import {
   IdempotencyService,
   IdempotentResult,
+  RunIdempotentInput,
 } from '../common/idempotency/idempotency.service';
+import { mapPgError } from '../common/errors/pg-error.util';
 import { DbExecutor } from '../db/db-executor';
 import { ACTIVE_HOLD_STATUS, Hold } from '../db/schema/holds.schema';
 import { LedgerService } from '../ledger/ledger.service';
+import { OutboxService } from '../outbox/outbox.service';
 import { CreateHoldDto, HoldActionDto } from './dto/hold.dto';
 import { HoldsRepository } from './repository/holds.repository';
 
@@ -38,6 +44,7 @@ export class HoldsService {
     private readonly accountsRepository: AccountsRepository,
     private readonly ledgerService: LedgerService,
     private readonly idempotencyService: IdempotencyService,
+    private readonly outbox: OutboxService,
   ) {}
 
   create(
@@ -46,7 +53,7 @@ export class HoldsService {
     key: string,
     dto: CreateHoldDto,
   ): Promise<IdempotentResult<CreateHoldResult>> {
-    return this.idempotencyService.run(
+    return this.runIdempotent(
       {
         actorId,
         operation: 'holds:create',
@@ -64,10 +71,7 @@ export class HoldsService {
         );
         // Lock order: idempotency → (no reserve) → (hold not yet created) →
         // accounts by ascending UUID.
-        const locked = await this.lockAccounts(
-          [account.id, escrow.id],
-          tx,
-        );
+        const locked = await this.lockAccounts([account.id, escrow.id], tx);
         const lockedAccount = this.requireLocked(locked, account.id);
         const lockedEscrow = this.requireLocked(locked, escrow.id);
 
@@ -136,6 +140,24 @@ export class HoldsService {
           tx,
         );
 
+        await this.outbox.record(
+          {
+            eventType: 'hold.created',
+            aggregateType: 'hold',
+            aggregateId: hold.id,
+            dedupeKey: entry.id,
+            payload: {
+              holdId: hold.id,
+              journalEntryId: entry.id,
+              accountId: account.id,
+              userId: account.userId,
+              currency: account.currency,
+              amount,
+            },
+          },
+          tx,
+        );
+
         return {
           status: 200,
           body: {
@@ -159,7 +181,7 @@ export class HoldsService {
     key: string,
     dto: HoldActionDto,
   ): Promise<IdempotentResult<HoldResult>> {
-    return this.idempotencyService.run(
+    return this.runIdempotent(
       {
         actorId,
         operation: 'holds:release',
@@ -176,7 +198,7 @@ export class HoldsService {
     key: string,
     dto: HoldActionDto,
   ): Promise<IdempotentResult<HoldResult>> {
-    return this.idempotencyService.run(
+    return this.runIdempotent(
       {
         actorId,
         operation: 'holds:capture',
@@ -225,9 +247,7 @@ export class HoldsService {
     const captured = parseDecimalToScaledBigInt(hold.capturedAmount);
     const remaining = amount - released - captured;
 
-    const delta = dto.amount
-      ? this.positiveAmount(dto.amount)
-      : remaining;
+    const delta = dto.amount ? this.positiveAmount(dto.amount) : remaining;
 
     if (delta <= 0n) {
       throw new BadRequestException(
@@ -244,10 +264,7 @@ export class HoldsService {
       hold.accountId,
       tx,
     );
-    const account = this.requireActiveUserAccount(
-      accountSnapshot,
-      hold.accountId,
-    );
+    const account = this.requireUserAccount(accountSnapshot, hold.accountId);
 
     const escrow = await this.ensureInternalAccount(
       'ESCROW',
@@ -284,10 +301,8 @@ export class HoldsService {
     }
 
     const formatted = formatScaledBigIntToDecimal(delta);
-    const nextReleased =
-      type === 'release' ? released + delta : released;
-    const nextCaptured =
-      type === 'capture' ? captured + delta : captured;
+    const nextReleased = type === 'release' ? released + delta : released;
+    const nextCaptured = type === 'capture' ? captured + delta : captured;
     const closed = nextReleased + nextCaptured === amount;
 
     const updatedHold = await this.holdsRepository.update(
@@ -377,6 +392,24 @@ export class HoldsService {
       tx,
     );
 
+    await this.outbox.record(
+      {
+        eventType: type === 'release' ? 'hold.released' : 'hold.captured',
+        aggregateType: 'hold',
+        aggregateId: hold.id,
+        dedupeKey: entry.id,
+        payload: {
+          holdId: hold.id,
+          journalEntryId: entry.id,
+          accountId: account.id,
+          userId: account.userId,
+          currency: account.currency,
+          amount: formatted,
+        },
+      },
+      tx,
+    );
+
     return {
       status: 200,
       body: {
@@ -389,6 +422,18 @@ export class HoldsService {
         postings,
       },
     };
+  }
+
+  /** Applies the shared PostgreSQL error mapping to the idempotent operation. */
+  private async runIdempotent<T>(
+    input: RunIdempotentInput,
+    work: (tx: DbExecutor) => Promise<{ status: number; body: T }>,
+  ): Promise<IdempotentResult<T>> {
+    try {
+      return await this.idempotencyService.run(input, work);
+    } catch (error) {
+      mapPgError(error);
+    }
   }
 
   private positiveAmount(value: string): bigint {
@@ -413,6 +458,26 @@ export class HoldsService {
     }
     if (account.status !== 'ACTIVE') {
       throw new BadRequestException(`Conta ${accountId} não está ativa`);
+    }
+    return account;
+  }
+
+  /**
+   * Release/capture must be able to settle holds on accounts that were
+   * deactivated after the hold was created; otherwise locked funds would stay
+   * stuck forever. Only the account type/ownership is checked here.
+   */
+  private requireUserAccount(
+    account: Account | null,
+    accountId: string,
+  ): Account {
+    if (!account) {
+      throw new NotFoundException(`Conta ${accountId} não encontrada`);
+    }
+    if (account.type !== 'USER' || !account.userId) {
+      throw new BadRequestException(
+        `Conta ${accountId} não é uma conta de usuário`,
+      );
     }
     return account;
   }
