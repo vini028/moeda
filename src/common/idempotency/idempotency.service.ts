@@ -1,7 +1,4 @@
-import {
-  Injectable,
-  UnprocessableEntityException,
-} from '@nestjs/common';
+import { Injectable, UnprocessableEntityException } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { DbExecutor } from '../../db/db-executor';
 import { canonicalJson } from './canonical-json.util';
@@ -46,60 +43,64 @@ export class IdempotencyService {
     input: RunIdempotentInput,
     work: (tx: DbExecutor) => Promise<{ status: number; body: T }>,
   ): Promise<IdempotentResult<T>> {
+    return this.repository.transaction((tx) =>
+      this.runInTransaction(tx, input, work),
+    );
+  }
+
+  /**
+   * Same semantics as `run`, but reuses an already open transaction. Required
+   * by queue handlers that must mark a settlement and move reserves atomically
+   * with the idempotency row.
+   */
+  async runInTransaction<T>(
+    tx: DbExecutor,
+    input: RunIdempotentInput,
+    work: (tx: DbExecutor) => Promise<{ status: number; body: T }>,
+  ): Promise<IdempotentResult<T>> {
     const scope = `${input.actorId}:${input.operation}`;
     const requestHash = createHash('sha256')
       .update(canonicalJson(input.payload))
       .digest('hex');
     const ttlHours = input.ttlHours ?? DEFAULT_TTL_HOURS;
 
-    return this.repository.transaction(async (tx) => {
-      const now = new Date();
-      await this.repository.deleteExpired(scope, input.key, now, tx);
+    const now = new Date();
+    await this.repository.deleteExpired(scope, input.key, now, tx);
 
-      const inserted = await this.repository.insertIfAbsent(
-        {
-          scope,
-          key: input.key,
-          requestHash,
-          expiresAt: new Date(now.getTime() + ttlHours * HOUR_IN_MS),
-        },
-        tx,
-      );
-
-      if (inserted) {
-        const result = await work(tx);
-        // Round-trip through JSON so the first response and every replay are
-        // byte-for-byte identical (Dates become ISO strings, etc.).
-        const body = JSON.parse(JSON.stringify(result.body)) as T;
-        await this.repository.complete(inserted.id, result.status, body, tx);
-        return { replayed: false, status: result.status, body };
-      }
-
-      const existing = await this.repository.findForUpdate(
+    const inserted = await this.repository.insertIfAbsent(
+      {
         scope,
-        input.key,
-        tx,
+        key: input.key,
+        requestHash,
+        expiresAt: new Date(now.getTime() + ttlHours * HOUR_IN_MS),
+      },
+      tx,
+    );
+
+    if (inserted) {
+      const result = await work(tx);
+      const body = JSON.parse(JSON.stringify(result.body)) as T;
+      await this.repository.complete(inserted.id, result.status, body, tx);
+      return { replayed: false, status: result.status, body };
+    }
+
+    const existing = await this.repository.findForUpdate(scope, input.key, tx);
+    if (!existing) {
+      throw new UnprocessableEntityException(
+        'Requisição idempotente em estado inconsistente; tente novamente',
       );
+    }
 
-      if (!existing) {
-        // Only reachable if another transaction deleted the row in between;
-        // surface as a conflict instead of silently re-running the operation.
-        throw new UnprocessableEntityException(
-          'Requisição idempotente em estado inconsistente; tente novamente',
-        );
-      }
+    if (existing.requestHash.trim() !== requestHash) {
+      throw new UnprocessableEntityException(
+        'Idempotency-Key reutilizada com um payload diferente',
+      );
+    }
 
-      if (existing.requestHash.trim() !== requestHash) {
-        throw new UnprocessableEntityException(
-          'Idempotency-Key reutilizada com um payload diferente',
-        );
-      }
-
-      return {
-        replayed: true,
-        status: existing.responseStatus ?? 200,
-        body: existing.responseBody as T,
-      };
-    });
+    return {
+      replayed: true,
+      status: existing.responseStatus ?? 200,
+      body: existing.responseBody as T,
+    };
   }
 }
